@@ -52,7 +52,10 @@ func _ready() -> void:
 	projects = store.get_value("projects", "items", {})
 	for path in projects:
 		if projects[path].get("build", "") == "building":
-			projects[path] = {"build":"failed", "issue":"The last build was interrupted. Retry to continue."}
+			projects[path] = {
+				"build": "failed",
+				"issue": "The last build was interrupted. Retry to continue."
+			}
 	environment.engine_path = store.get_value("environment", "engine_path", "")
 	environment.engine_version = store.get_value("environment", "engine_version", "")
 	environment.sdk_path = store.get_value("environment", "sdk_path", "")
@@ -72,12 +75,14 @@ func _size_window(initial: bool) -> void:
 	var window := get_window()
 	var screen := window.current_screen
 	var usable := DisplayServer.screen_get_usable_rect(screen).size
-	if usable.x <= 0 or usable.y <= 0: return
+	if usable.x <= 0 or usable.y <= 0:
+		return
 	var available := usable - (window.get_size_with_decorations() - window.size)
 	var minimum := Vector2(720, 450)
 	var scale_factor := minf(UI.display_scale(screen), minf(available.x / minimum.x, available.y / minimum.y))
 	var previous := window.content_scale_factor
-	if not initial and is_equal_approx(scale_factor, previous): return
+	if not initial and is_equal_approx(scale_factor, previous):
+		return
 	var logical := Vector2(window.size) / previous
 	window.content_scale_factor = scale_factor
 	window.min_size = Vector2i((minimum * scale_factor).floor())
@@ -87,7 +92,8 @@ func _size_window(initial: bool) -> void:
 		elif initial:
 			return
 		window.size = Vector2i((logical * scale_factor).round()).min(available)
-		if initial: window.move_to_center()
+		if initial:
+			window.move_to_center()
 
 func _build_ui() -> void:
 	var bg := ColorRect.new()
@@ -211,7 +217,13 @@ func _build_ui() -> void:
 	sidebar.add_child(HSeparator.new())
 	open_button = UI.button("Open Project", func(): open_project(selected), "edit")
 	sidebar.add_child(open_button)
-	output_button = UI.button("Build Output", func(): log_panel.visible = not log_panel.visible; _show_log(), "output")
+	output_button = UI.button(
+		"Build Output",
+		func():
+			log_panel.visible = not log_panel.visible
+			_show_log(),
+		"output"
+	)
 	sidebar.add_child(output_button)
 	log_panel = PanelContainer.new()
 	log_panel.add_theme_stylebox_override("panel", UI.box(UI.LIST, 4, UI.LINE))
@@ -277,8 +289,16 @@ func _sdk_changed(path: String) -> void:
 	_update_environment()
 
 func _update_environment() -> void:
-	var engine := tr("Godot not configured") if environment.engine_version.is_empty() else "Godot " + environment.engine_version.get_slice(".stable", 0)
-	env_status.text = engine + "    ·    " + ("godot-cpp · " + tr("SDK detected") if Projects.sdk_valid(environment.sdk_path) else tr("godot-cpp not configured"))
+	var engine := (
+		tr("Godot not configured")
+		if environment.engine_version.is_empty()
+		else "Godot " + environment.engine_version.get_slice(".stable", 0)
+	)
+	env_status.text = engine + "    ·    " + (
+		"godot-cpp · " + tr("SDK detected")
+		if Projects.sdk_valid(environment.sdk_path)
+		else tr("godot-cpp not configured")
+	)
 
 func open_settings() -> void:
 	environment.refresh()
@@ -322,7 +342,8 @@ func refresh() -> void:
 		if query.is_empty() or (str(info.name) + " " + str(path)).to_lower().contains(query):
 			listed.append(info)
 	listed.sort_custom(func(a, b):
-		if order.selected == 0 and a.time != b.time: return a.time > b.time
+		if order.selected == 0 and a.time != b.time:
+			return a.time > b.time
 		return a.name.naturalnocasecmp_to(b.name) < 0)
 	if not listed.any(func(item): return item.root == selected):
 		selected = "" if listed.is_empty() else str(listed[0].root)
@@ -337,7 +358,11 @@ func refresh() -> void:
 	empty.visible = listed.is_empty()
 	empty_actions.get_parent().visible = projects.is_empty()
 	empty_title.text = "No projects yet" if projects.is_empty() else "No matching projects"
-	empty_hint.text = "Create a project or import an existing project.godot." if projects.is_empty() else "Try a different name or path."
+	empty_hint.text = (
+		"Create a project or import an existing project.godot."
+		if projects.is_empty()
+		else "Try a different name or path."
+	)
 	open_button.disabled = selected.is_empty() or not FileAccess.file_exists(Projects.settings(selected))
 	output_button.disabled = selected.is_empty()
 	_show_log()
@@ -354,7 +379,8 @@ func _select(path: String) -> void:
 	_show_log()
 
 func open_project(path: String) -> int:
-	if path.is_empty(): return -1
+	if path.is_empty():
+		return -1
 	if not FileAccess.file_exists(Projects.settings(path)):
 		UI.notice(self, "Could not open project", tr("File not found: %s") % Projects.settings(path))
 		return -1
@@ -392,7 +418,16 @@ func _new_project() -> void:
 	new_parent.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	new_parent.text = store.get_value("projects", "last_parent", "")
 	line.add_child(new_parent)
-	line.add_child(UI.button("Browse…", func(): UI.picker(create_dialog, "Select Parent Folder", FileDialog.FILE_MODE_OPEN_DIR, func(p): new_parent.text = p)))
+	line.add_child(UI.button(
+		"Browse…",
+		func():
+			UI.picker(
+				create_dialog,
+				"Select Parent Folder",
+				FileDialog.FILE_MODE_OPEN_DIR,
+				func(p): new_parent.text = p
+			)
+	))
 	new_cpp = CheckBox.new()
 	new_cpp.text = "Use C++ (AZGodotBuildTool)"
 	form.add_child(new_cpp)
@@ -403,7 +438,9 @@ func _new_project() -> void:
 func _modal(dialog: AcceptDialog, dialog_size: Vector2i) -> void:
 	add_child(dialog)
 	dialog.visibility_changed.connect(func():
-		if not dialog.visible: dialog.queue_free())
+		if not dialog.visible:
+			dialog.queue_free()
+	)
 	dialog.popup_centered_clamped(dialog_size, 0.9)
 
 func _create_confirmed() -> void:
@@ -425,24 +462,30 @@ func _create_confirmed() -> void:
 	store.set_value("projects", "last_parent", parent)
 	create_dialog.hide()
 	register_paths([result.root], false)
-	if cpp: request_enable(result.root)
+	if cpp:
+		request_enable(result.root)
 
 func _import_project() -> void:
 	UI.picker(self, "Import Godot Project", FileDialog.FILE_MODE_OPEN_ANY, import_path)
 
 func import_path(path: String) -> void:
 	var root := path if DirAccess.dir_exists_absolute(path) else path.get_base_dir()
-	if (not DirAccess.dir_exists_absolute(path) and path.get_file() != "project.godot") or not FileAccess.file_exists(Projects.settings(root)):
+	if (
+		(not DirAccess.dir_exists_absolute(path) and path.get_file() != "project.godot")
+		or not FileAccess.file_exists(Projects.settings(root))
+	):
 		UI.notice(self, "Could not import project", "Select project.godot or the folder containing it.")
 		return
 	register_paths([root], true)
 
 func _scan_projects() -> void:
-	if scan_thread != null: return
+	if scan_thread != null:
+		return
 	UI.picker(self, "Scan Folder", FileDialog.FILE_MODE_OPEN_DIR, scan_path)
 
 func scan_path(path: String) -> void:
-	if scan_thread != null: return
+	if scan_thread != null:
+		return
 	summary.text = "Scanning for projects…"
 	scan_thread = Thread.new()
 	var error := scan_thread.start(Projects.scan.bind(path))
@@ -469,9 +512,11 @@ func register_paths(paths: PackedStringArray, offer_cpp: bool) -> void:
 		if not str(info.error).is_empty():
 			UI.notice(self, "Could not read project", Projects.settings(key))
 			continue
-		if not projects.has(key): projects[key] = {}
+		if not projects.has(key):
+			projects[key] = {}
 		descriptions[key] = info
-		if not info.managed and state_of(info) in ["plain", "native", "failed"]: candidates.append(key)
+		if not info.managed and state_of(info) in ["plain", "native", "failed"]:
+			candidates.append(key)
 		selected = key
 	_save()
 	refresh()
@@ -512,29 +557,40 @@ func _offer_conversion(paths: PackedStringArray) -> void:
 	_modal(dialog, Vector2i(610, 255 if paths.size() > 1 else 175))
 
 func _environment_ready() -> bool:
-	return not environment.sdk_path.is_empty() and Projects.sdk_valid(environment.sdk_path) and FileAccess.file_exists(Projects.tool_path())
+	return (
+		not environment.sdk_path.is_empty()
+		and Projects.sdk_valid(environment.sdk_path)
+		and FileAccess.file_exists(Projects.tool_path())
+	)
 
 func request_enable(path: String) -> void:
 	path = _key(path)
-	if not projects.has(path) or queue.has(path) or path == building: return
+	if not projects.has(path) or queue.has(path) or path == building:
+		return
 	if not _environment_ready():
 		refresh()
 		open_settings()
-		environment.sdk_note.text = "A compatible godot-cpp is required to enable C++." if not Projects.sdk_valid(environment.sdk_path) else tr("Build tool not found: %s") % Projects.tool_path()
+		environment.sdk_note.text = (
+			"A compatible godot-cpp is required to enable C++."
+			if not Projects.sdk_valid(environment.sdk_path)
+			else tr("Build tool not found: %s") % Projects.tool_path()
+		)
 		return
 	selected = path
 	queue.append(path)
 	refresh()
-	if building.is_empty(): _next_build()
+	if building.is_empty():
+		_next_build()
 
 func _next_build() -> void:
-	if queue.is_empty() or not building.is_empty(): return
+	if queue.is_empty() or not building.is_empty():
+		return
 	var path := queue[0]
 	queue.remove_at(0)
 	building = path
 	var sdk: String = environment.sdk_path
 	var tool := Projects.tool_path()
-	projects[path] = {"build":"building"}
+	projects[path] = {"build": "building"}
 	logs[path] = ""
 	_save()
 	log_panel.show()
@@ -547,9 +603,13 @@ func _next_build() -> void:
 			var result := await Runner.build(get_tree(), path, tool, args, func(chunk): _append_log(path, chunk))
 			if result.code != 0:
 				if result.has("issue"):
-					problem = {"issue":result.issue, "args":result.get("args", [])}
+					problem = {"issue": result.issue, "args": result.get("args", [])}
 				else:
-					problem = {"issue":"Build command exited with code %s", "args":[result.code], "message":str(result.text).right(3000)}
+					problem = {
+						"issue": "Build command exited with code %s",
+						"args": [result.code],
+						"message": str(result.text).right(3000)
+					}
 				break
 	projects[path] = problem
 	projects[path]["build"] = "ready" if problem.is_empty() else "failed"
@@ -561,16 +621,19 @@ func _next_build() -> void:
 
 func _append_log(path: String, chunk: String) -> void:
 	logs[path] = (str(logs.get(path, "")) + chunk).right(40000)
-	if path == selected and log_panel.visible: _show_log()
+	if path == selected and log_panel.visible:
+		_show_log()
 
 func _show_log() -> void:
-	if not log_panel.visible: return
+	if not log_panel.visible:
+		return
 	log_title.text = "Build Output" if selected.is_empty() else tr("Build Output  ·  %s") % selected.get_file()
 	var record: Dictionary = projects.get(selected, {})
 	var text: String = logs.get(selected, record.get("message", ""))
 	if record.has("issue"):
 		var issue := tr(record.issue)
-		if not record.get("args", []).is_empty(): issue = issue % record.args
+		if not record.get("args", []).is_empty():
+			issue = issue % record.args
 		text = (text + "\n" + issue).strip_edges()
 	log_text.text = tr("No build output yet") if text.is_empty() else text
 	log_text.scroll_vertical = log_text.get_line_count()

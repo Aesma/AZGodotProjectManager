@@ -88,20 +88,27 @@ func refresh() -> void:
 
 func _browse_engine() -> void:
 	var mode := FileDialog.FILE_MODE_OPEN_ANY if OS.get_name() == "macOS" else FileDialog.FILE_MODE_OPEN_FILE
-	UI.picker(self, "Select Godot Editor", mode, choose_engine, PackedStringArray(["*.exe ; Godot editor"]) if OS.get_name() == "Windows" else PackedStringArray())
+	UI.picker(
+		self,
+		"Select Godot Editor",
+		mode,
+		choose_engine,
+		PackedStringArray(["*.exe ; Godot editor"]) if OS.get_name() == "Windows" else PackedStringArray()
+	)
 
 func choose_engine(path: String) -> void:
 	engine_button.disabled = true
 	engine_note.text = "Checking engine version…"
 	var binary := Projects.engine_binary(path)
-	var result := {"code":-1, "text":"File not found"}
+	var result := {"code": -1, "text": "File not found"}
 	if FileAccess.file_exists(binary):
 		result = await Runner.run(get_tree(), binary, ["--version"], Callable(), 8000)
 	var version := str(result.text).strip_edges()
 	var problem := ""
 	if result.code != 0 or not Projects.engine_supported(version):
 		var detail := tr("Unknown") if version.is_empty() else version.left(150)
-		if version == "File not found": detail = tr("File not found")
+		if version == "File not found":
+			detail = tr("File not found")
 		problem = tr("Selected version: %s\nSupported versions: Godot %s stable.") % [detail, Projects.api_range_text()]
 	else:
 		var help := await Runner.run(get_tree(), binary, ["--help"], Callable(), 8000)
@@ -131,7 +138,10 @@ func choose_sdk(path: String) -> void:
 	sdk_prompt.get_ok_button().text = "Choose version…"
 	sdk_prompt.get_cancel_button().text = "Cancel"
 	sdk_prompt.add_button("Choose another folder", true, "browse")
-	sdk_prompt.custom_action.connect(func(_action): sdk_prompt.hide(); _browse_sdk())
+	sdk_prompt.custom_action.connect(func(_action):
+		sdk_prompt.hide()
+		_browse_sdk()
+	)
 	sdk_prompt.confirmed.connect(func(): _download_options(path))
 	_attach(sdk_prompt)
 	sdk_prompt.popup_centered(Vector2i(520, 175))
@@ -139,7 +149,9 @@ func choose_sdk(path: String) -> void:
 func _attach(dialog: AcceptDialog) -> void:
 	add_child(dialog)
 	dialog.visibility_changed.connect(func():
-		if not dialog.visible: dialog.queue_free())
+		if not dialog.visible:
+			dialog.queue_free()
+	)
 
 func _download_options(parent: String) -> void:
 	parent_dir = parent
@@ -158,7 +170,11 @@ func _download_options(parent: String) -> void:
 	row = UI.field(form, "Install location")
 	save_path = _path(row, "")
 	save_path.text = parent_dir.path_join("godot-cpp-" + Projects.SDK_TAG)
-	row.add_child(UI.button("Choose parent folder…", func(): UI.picker(downloading, "Select Download Folder", FileDialog.FILE_MODE_OPEN_DIR, _set_download_dir)))
+	row.add_child(UI.button(
+		"Choose parent folder…",
+		func():
+			UI.picker(downloading, "Select Download Folder", FileDialog.FILE_MODE_OPEN_DIR, _set_download_dir)
+	))
 	downloading.confirmed.connect(func(): installer.start(parent_dir, release.get_item_text(release.selected)))
 	_attach(downloading)
 	downloading.popup_centered(Vector2i(660, 300))

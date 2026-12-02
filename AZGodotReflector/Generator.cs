@@ -45,36 +45,61 @@ internal static class Generator
                 else
                 {
                     string args = string.Join(", ", member.Parameters.Select(p => p.Type));
-                    string names = string.Join(", ", member.Parameters.Select(p => p.Name).Prepend(name).Select(n => $"\"{n}\""));
-                    var qualifiers = Regex.Match(member.Type, @"\)\s*(?<cv>(?:(?:const|volatile|noexcept|&&|&)\s*)*)$").Groups["cv"].Value;
+                    string names = string.Join(", ", member.Parameters
+                        .Select(p => p.Name)
+                        .Prepend(name)
+                        .Select(n => $"\"{n}\""));
+                    var qualifiers = Regex.Match(
+                        member.Type,
+                        @"\)\s*(?<cv>(?:(?:const|volatile|noexcept|&&|&)\s*)*)$").Groups["cv"].Value;
                     code.AppendLine($"    using Ptr_{name} = {member.ResultType} (Self::*)({args}) {qualifiers};");
                     code.AppendLine($"    constexpr auto fn_{name} = static_cast<Ptr_{name}>(&Self::{name});");
                     if (type.NativeObject)
+                    {
                         code.AppendLine($"    ::godot::ClassDB::bind_method(::godot::D_METHOD({names}), fn_{name});");
+                    }
                     else
+                    {
                         code.AppendLine($"    ::azreflect::bind_function<Host, fn_{name}>(::godot::D_METHOD({names}), fn_{name});");
+                    }
                 }
             }
             foreach (var decl in type.Members.Prepend(type))
-            foreach (var (key, value) in decl.Metadata)
-                code.AppendLine($"    ::azreflect::add_metadata({Literal(decl.QualifiedName)}, {Literal(key)}, {Literal(value)});");
+            {
+                foreach (var (key, value) in decl.Metadata)
+                {
+                    code.AppendLine($"    ::azreflect::add_metadata({Literal(decl.QualifiedName)}, {Literal(key)}, {Literal(value)});");
+                }
+            }
             code.AppendLine("}");
         }
         code.AppendLine($"void {entry}() {{");
         foreach (var type in types)
         {
-            if (type.NativeObject) code.AppendLine($"    ::{type.QualifiedName}::gd_register_reflection();");
-            else code.AppendLine($"    GDREGISTER_CLASS(::{ns}::{type.Name});");
+            if (type.NativeObject)
+            {
+                code.AppendLine($"    ::{type.QualifiedName}::gd_register_reflection();");
+            }
+            else
+            {
+                code.AppendLine($"    GDREGISTER_CLASS(::{ns}::{type.Name});");
+            }
         }
         code.AppendLine("}");
         return code.ToString();
     }
 
     // Octal UTF-8 escapes keep arbitrary plugin text out of C++ syntax, independent of the source code page.
-    private static string Literal(string value) => "\"" + string.Concat(Encoding.UTF8.GetBytes(value)
-        .Select(b => b is >= 32 and < 127 && b != '"' && b != '\\' ? ((char)b).ToString() : "\\" + Convert.ToString(b, 8).PadLeft(3, '0'))) + "\"";
+    private static string Literal(string value) =>
+        "\"" + string.Concat(Encoding.UTF8.GetBytes(value).Select(b =>
+            b is >= 32 and < 127 && b != '"' && b != '\\'
+                ? ((char)b).ToString()
+                : "\\" + Convert.ToString(b, 8).PadLeft(3, '0'))) + "\"";
 
     public static string Describe(List<Declaration> types) =>
-        JsonSerializer.Serialize(types, new JsonSerializerOptions { WriteIndented = true,
-            Converters = { new JsonStringEnumConverter() } }) + "\n";
+        JsonSerializer.Serialize(types, new JsonSerializerOptions
+        {
+            WriteIndented = true,
+            Converters = { new JsonStringEnumConverter() }
+        }) + "\n";
 }

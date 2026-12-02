@@ -21,7 +21,14 @@ func _initialize() -> void:
 	node.bonus = 7
 	node.base_level = 63
 	node.current_combo = 64
-	check(node.hidden_score == 61 and node.damage == 62 and node.bonus == 7 and node.base_level == 63 and node.current_combo == 64, "script read/write")
+	check(
+		node.hidden_score == 61
+		and node.damage == 62
+		and node.bonus == 7
+		and node.base_level == 63
+		and node.current_combo == 64,
+		"script read/write"
+	)
 	var scene := PackedScene.new()
 	check(scene.pack(node) == OK, "pack reflected node")
 	var path := "user://azreflect-property-test.tscn"

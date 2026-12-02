@@ -38,7 +38,8 @@ func run() -> void:
 		}
 		for property in obj.get_property_list():
 			var key: String = property.name
-			if not expected.has(key): continue
+			if not expected.has(key):
+				continue
 			var usage: int = property.usage & (PROPERTY_USAGE_DEFAULT | PROPERTY_USAGE_READ_ONLY)
 			if usage != expected[key]:
 				push_error("%s / %s: expected %d, got %d" % [scene, key, expected[key], usage])

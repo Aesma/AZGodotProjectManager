@@ -13,7 +13,10 @@ internal static class ExtensionManifest
         foreach (var library in libraries)
         {
             if (File.Exists(library.Manifest) && !IsGenerated(File.ReadLines(library.Manifest).FirstOrDefault()))
-                throw new InvalidOperationException($"Existing descriptor is not owned by AZGodotBuildTool: {library.Manifest}");
+            {
+                throw new InvalidOperationException(
+                    $"Existing descriptor is not owned by AZGodotBuildTool: {library.Manifest}");
+            }
         }
     }
 
@@ -25,7 +28,9 @@ internal static class ExtensionManifest
             var binary = Path.Combine(folder, library.BinaryName(target));
             Directory.CreateDirectory(folder);
             var runtime = new Dictionary<string, string>();
-            foreach (string source in library.Modules.SelectMany(m => m.Rules.RuntimeDependencies.Select(m.ResolvePath)).Distinct())
+            foreach (string source in library.Modules
+                         .SelectMany(m => m.Rules.RuntimeDependencies.Select(m.ResolvePath))
+                         .Distinct())
             {
                 string destination = Path.Combine(folder, Path.GetFileName(source));
                 InstallBinary(source, destination);
@@ -54,30 +59,44 @@ internal static class ExtensionManifest
         // A distributed addon can carry our manifest signature without having been built locally.
         // Deployed names are shared by APIs. The last deployed binary may belong to an earlier project version.
         var stageRoot = Path.Combine(project.BuildDirectory, "stage");
-        if (!Directory.Exists(stageRoot)) return;
+        if (!Directory.Exists(stageRoot))
+        {
+            return;
+        }
         var stages = Directory.EnumerateDirectories(stageRoot)
             .Where(dir => Version.TryParse(Path.GetFileName(dir), out _))
             .Prepend(stageRoot) // Also recognize the original unversioned staging layout.
             .Select(variant.ConfigPath);
         string suffix = variant.Suffix;
         foreach (string targetDir in stages.Where(Directory.Exists).SelectMany(Directory.EnumerateDirectories))
-        foreach (string output in Directory.EnumerateFiles(targetDir, "*" + suffix))
         {
-            var target = Path.GetFileName(targetDir);
-            string name = Path.GetFileName(output)[..^suffix.Length];
-            if (name.Length == 0 || name is "." or "..") continue;
-            CleanMapping(project, new(name, target, Path.Combine(project.Root, "Binaries"), false, []), variant);
-            CleanMapping(project, new(name, target, Path.Combine(project.Root, "addons", name), true, []), variant);
+            foreach (string output in Directory.EnumerateFiles(targetDir, "*" + suffix))
+            {
+                var target = Path.GetFileName(targetDir);
+                string name = Path.GetFileName(output)[..^suffix.Length];
+                if (name.Length == 0 || name is "." or "..")
+                {
+                    continue;
+                }
+                CleanMapping(project, new(name, target, Path.Combine(project.Root, "Binaries"), false, []), variant);
+                CleanMapping(project, new(name, target, Path.Combine(project.Root, "addons", name), true, []), variant);
+            }
         }
     }
 
     private static void CleanMapping(GodotProject project, NativeLibrary library, BuildTarget target)
     {
-        if (!File.Exists(library.Manifest)) return;
+        if (!File.Exists(library.Manifest))
+        {
+            return;
+        }
         var previous = File.ReadAllLines(library.Manifest);
         var lines = previous.ToList();
         if (!IsGenerated(lines.FirstOrDefault()) || !lines.Contains($"entry_symbol = \"{library.Symbol}\"") ||
-            !lines.Contains($"{target.Feature} = {LibraryValue(library, target)}")) return;
+            !lines.Contains($"{target.Feature} = {LibraryValue(library, target)}"))
+        {
+            return;
+        }
         lines[0] = Signature;
         var folder = Path.Combine(library.Destination, library.BinaryFolder(target));
         File.Delete(Path.Combine(folder, library.BinaryName(target)));
@@ -85,8 +104,14 @@ internal static class ExtensionManifest
         SetMapping(lines, "[dependencies]", target.Feature, null);
         RemoveUnusedDependencies(project, folder, previous, lines);
         var minimum = lines.FirstOrDefault(line => line.StartsWith("compatibility_minimum = ", StringComparison.Ordinal));
-        if (minimum is not null && lines.SequenceEqual(EmptyDescriptor(library, minimum))) File.Delete(library.Manifest);
-        else NativeBuilder.WriteIfChanged(library.Manifest, string.Join(Environment.NewLine, lines) + Environment.NewLine);
+        if (minimum is not null && lines.SequenceEqual(EmptyDescriptor(library, minimum)))
+        {
+            File.Delete(library.Manifest);
+        }
+        else
+        {
+            NativeBuilder.WriteIfChanged(library.Manifest, string.Join(Environment.NewLine, lines) + Environment.NewLine);
+        }
     }
 
     private static string LibraryValue(NativeLibrary library, BuildTarget target) =>
@@ -101,20 +126,35 @@ internal static class ExtensionManifest
         int start = lines.IndexOf(section);
         if (start < 0)
         {
-            if (value is null) return;
+            if (value is null)
+            {
+                return;
+            }
             lines.Add("");
             lines.Add(section);
             start = lines.Count - 1;
         }
         int end = lines.FindIndex(start + 1, l => l.StartsWith('['));
-        if (end < 0) end = lines.Count;
-        while (end > start + 1 && lines[end - 1] == "") end--;
+        if (end < 0)
+        {
+            end = lines.Count;
+        }
+        while (end > start + 1 && lines[end - 1] == "")
+        {
+            end--;
+        }
         string prefix = key + " = ";
         int pos = lines.FindIndex(start + 1, end - start - 1, l => l.StartsWith(prefix, StringComparison.Ordinal));
         if (value is not null)
         {
-            if (pos >= 0) lines[pos] = prefix + value;
-            else lines.Insert(end, prefix + value);
+            if (pos >= 0)
+            {
+                lines[pos] = prefix + value;
+            }
+            else
+            {
+                lines.Insert(end, prefix + value);
+            }
         }
         else if (pos >= 0)
         {
@@ -122,7 +162,10 @@ internal static class ExtensionManifest
             if (section == "[dependencies]" && end == start + 2)
             {
                 lines.RemoveAt(start);
-                if (start > 0 && lines[start - 1] == "") lines.RemoveAt(start - 1);
+                if (start > 0 && lines[start - 1] == "")
+                {
+                    lines.RemoveAt(start - 1);
+                }
             }
         }
     }
@@ -132,9 +175,15 @@ internal static class ExtensionManifest
         foreach (var line in lines.SkipWhile(l => l != "[dependencies]").Skip(1).TakeWhile(l => !l.StartsWith('[')))
         {
             int dict = line.IndexOf(" = {", StringComparison.Ordinal);
-            if (dict < 0 || !line.EndsWith('}')) continue;
+            if (dict < 0 || !line.EndsWith('}'))
+            {
+                continue;
+            }
             var values = JsonSerializer.Deserialize<Dictionary<string, string>>(line[(dict + 3)..])!;
-            foreach (string file in values.Keys) yield return file;
+            foreach (string file in values.Keys)
+            {
+                yield return file;
+            }
         }
     }
 
@@ -146,7 +195,10 @@ internal static class ExtensionManifest
                      OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal))
         {
             string name = Path.GetFileName(file);
-            if (file == prefix + name) File.Delete(Path.Combine(folder, name));
+            if (file == prefix + name)
+            {
+                File.Delete(Path.Combine(folder, name));
+            }
         }
     }
 
@@ -156,7 +208,10 @@ internal static class ExtensionManifest
         {
             using var from = File.OpenRead(source);
             using var to = File.OpenRead(destination);
-            if (SHA256.HashData(from).AsSpan().SequenceEqual(SHA256.HashData(to))) return;
+            if (SHA256.HashData(from).AsSpan().SequenceEqual(SHA256.HashData(to)))
+            {
+                return;
+            }
         }
         var temporary = destination + "." + Guid.NewGuid().ToString("N") + ".tmp";
         try
@@ -164,6 +219,9 @@ internal static class ExtensionManifest
             File.Copy(source, temporary);
             File.Move(temporary, destination, true);
         }
-        finally { File.Delete(temporary); }
+        finally
+        {
+            File.Delete(temporary);
+        }
     }
 }

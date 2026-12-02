@@ -24,13 +24,16 @@ static func display_scale(screen: int) -> float:
 				return maxf(1.0, DisplayServer.screen_get_scale(screen))
 			var size := DisplayServer.screen_get_size(screen)
 			var pixels := mini(size.x, size.y)
-			if dpi >= 192 and pixels >= 1400: return 2.0
-			if pixels >= 1700: return 1.5
+			if dpi >= 192 and pixels >= 1400:
+				return 2.0
+			if pixels >= 1700:
+				return 1.5
 	return 1.0
 
 # Small monochrome toolbar icons are rasterized by Godot at the display's DPI.
 static func icon(kind: String) -> Texture2D:
-	if _icons.has(kind): return _icons[kind]
+	if _icons.has(kind):
+		return _icons[kind]
 	var paths := {
 		"create": "M8 2v12M2 8h12",
 		"folder": "M1.5 12.5V3h5l2 2h5v2 M1.5 13h11l2-6h-11z",
@@ -85,8 +88,10 @@ static func theme() -> Theme:
 		image.fill_rect(Rect2i(1, 1, 16, 16), BLUE if checked else Color("#9aa7b5"))
 		image.fill_rect(Rect2i(3, 3, 12, 12), Color("#47769a") if checked else Color("#22272c"))
 		if checked:
-			for x in 4: image.fill_rect(Rect2i(4 + x, 8 + x, 2, 2), Color.WHITE)
-			for x in 7: image.fill_rect(Rect2i(7 + x, 11 - x, 2, 2), Color.WHITE)
+			for x in 4:
+				image.fill_rect(Rect2i(4 + x, 8 + x, 2, 2), Color.WHITE)
+			for x in 7:
+				image.fill_rect(Rect2i(7 + x, 11 - x, 2, 2), Color.WHITE)
 		t.set_icon("checked" if checked else "unchecked", "CheckBox", ImageTexture.create_from_image(image))
 	t.set_stylebox("panel", "PopupMenu", box(SURFACE, 5, LINE))
 	t.set_stylebox("panel", "AcceptDialog", box(SURFACE, 5, LINE, 18, 16))
@@ -142,10 +147,18 @@ static func notice(parent: Node, caption: String, message: String) -> void:
 	dialog.get_ok_button().text = "OK"
 	parent.add_child(dialog)
 	dialog.visibility_changed.connect(func():
-		if not dialog.visible: dialog.queue_free())
+		if not dialog.visible:
+			dialog.queue_free()
+	)
 	dialog.popup_centered(Vector2i(490, 190))
 
-static func picker(parent: Node, caption: String, mode: FileDialog.FileMode, callback: Callable, filters := PackedStringArray()) -> FileDialog:
+static func picker(
+	parent: Node,
+	caption: String,
+	mode: FileDialog.FileMode,
+	callback: Callable,
+	filters := PackedStringArray()
+) -> FileDialog:
 	var dialog := FileDialog.new()
 	dialog.access = FileDialog.ACCESS_FILESYSTEM
 	dialog.file_mode = mode
@@ -159,6 +172,8 @@ static func picker(parent: Node, caption: String, mode: FileDialog.FileMode, cal
 	dialog.dir_selected.connect(callback)
 	parent.add_child(dialog)
 	dialog.visibility_changed.connect(func():
-		if not dialog.visible: dialog.queue_free())
+		if not dialog.visible:
+			dialog.queue_free()
+	)
 	dialog.popup_centered_clamped(Vector2i(830, 560), 0.86)
 	return dialog

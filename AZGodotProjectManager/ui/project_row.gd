@@ -87,11 +87,20 @@ func setup(info: Dictionary, state: String, current: bool) -> void:
 		retry.add_theme_color_override("font_color", UI.WARN)
 		right.add_child(retry)
 	else:
-		var captions := {"enabled":"✓  C++ enabled", "queued":"C++ build queued…", "building":"Enabling C++…", "missing":"Project unavailable"}
+		var captions := {
+			"enabled": "✓  C++ enabled",
+			"queued": "C++ build queued…",
+			"building": "Enabling C++…",
+			"missing": "Project unavailable"
+		}
 		var status := UI.label(captions.get(state, state), 14, UI.GREEN if state == "enabled" else UI.MUTED)
 		status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 		right.add_child(status)
-	var date := Time.get_datetime_string_from_unix_time(info.time + Time.get_time_zone_from_system().bias * 60, true).left(16) if info.time else ""
+	var date := (
+		Time.get_datetime_string_from_unix_time(info.time + Time.get_time_zone_from_system().bias * 60, true).left(16)
+		if info.time
+		else ""
+	)
 	var details := UI.label("   ".join(PackedStringArray([info.version, date])).strip_edges(), 14, UI.MUTED)
 	details.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	right.add_child(details)

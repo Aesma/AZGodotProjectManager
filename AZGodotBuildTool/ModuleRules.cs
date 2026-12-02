@@ -2,7 +2,12 @@ using System.Runtime.InteropServices;
 
 namespace AZGodotBuildTool;
 
-public enum DesktopPlatform { Windows, Linux, MacOS }
+public enum DesktopPlatform
+{
+    Windows,
+    Linux,
+    MacOS
+}
 
 public sealed record BuildTarget(DesktopPlatform Platform, string Architecture, string Configuration)
 {
@@ -20,7 +25,12 @@ public sealed record BuildTarget(DesktopPlatform Platform, string Architecture, 
     internal string PlatformName => Platform.ToString().ToLowerInvariant();
     internal string Key => $"{PlatformName}-{Architecture}";
     internal string Feature => $"{PlatformName}.{Configuration.ToLowerInvariant()}.{Architecture}";
-    internal string Extension => Platform switch { DesktopPlatform.Windows => ".dll", DesktopPlatform.Linux => ".so", _ => ".dylib" };
+    internal string Extension => Platform switch
+    {
+        DesktopPlatform.Windows => ".dll",
+        DesktopPlatform.Linux => ".so",
+        _ => ".dylib"
+    };
     internal string Suffix => "." + Feature + Extension;
     // Keep the existing Win64 tree so clean/rebuild also work with earlier projects.
     internal string ConfigPath(string parent) => Platform == DesktopPlatform.Windows && Architecture == "x86_64"
@@ -60,7 +70,9 @@ internal sealed class NativeModule(string root)
     {
         // A Unix SDK path in a target rule must stay a Unix path when generating on Windows.
         if (OperatingSystem.IsWindows() && path.StartsWith('/') && Rules.Target.Platform != DesktopPlatform.Windows)
+        {
             return path;
+        }
         return Path.GetFullPath(path, Root);
     }
 }

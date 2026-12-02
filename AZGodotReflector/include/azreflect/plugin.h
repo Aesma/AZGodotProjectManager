@@ -12,7 +12,12 @@ extern "C" {
 #define AZREFLECT_EXPORT __attribute__((visibility("default")))
 #endif
 
-typedef enum { AZ_CLASS, AZ_STRUCT, AZ_FIELD, AZ_METHOD } AzDeclarationKind;
+typedef enum {
+    AZ_CLASS,
+    AZ_STRUCT,
+    AZ_FIELD,
+    AZ_METHOD
+} AzDeclarationKind;
 
 typedef struct {
     const char *name;

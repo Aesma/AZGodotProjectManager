@@ -18,7 +18,9 @@ internal static class ModuleRulesLoader
                 var type = assembly.GetTypes().SingleOrDefault(t =>
                     t.Name == module.Name && typeof(ModuleRules).IsAssignableFrom(t));
                 if (type is null)
+                {
                     throw new InvalidOperationException($"{module.RulesFile}: expected class {module.Name} : ModuleRules.");
+                }
                 var rules = (ModuleRules)Activator.CreateInstance(type)!;
                 rules.ProjectDirectory = project.Root;
                 rules.ModuleDirectory = module.Root;
@@ -35,22 +37,40 @@ internal static class ModuleRulesLoader
             includes.Clear();
             includes.Add(module.Root);
             foreach (string directory in new[] { "Public", "Private" }.Select(d => Path.Combine(module.Root, d)))
-                if (Directory.Exists(directory)) includes.Add(directory);
+            {
+                if (Directory.Exists(directory))
+                {
+                    includes.Add(directory);
+                }
+            }
             includes.AddRange(module.Rules.PrivateIncludePaths.Select(module.ResolvePath));
 
             var visited = new HashSet<string>();
             void ImportPublic(string name, NativeModule requester)
             {
                 if (!byName.TryGetValue(name, out var dependency))
-                    throw new InvalidOperationException($"{requester.RulesFile}: unknown module '{name}' in {library.Name}.");
-                if (!visited.Add(name)) return;
+                {
+                    throw new InvalidOperationException(
+                        $"{requester.RulesFile}: unknown module '{name}' in {library.Name}.");
+                }
+                if (!visited.Add(name))
+                {
+                    return;
+                }
                 string directory = Path.Combine(dependency.Root, "Public");
-                if (Directory.Exists(directory)) includes.Add(directory);
+                if (Directory.Exists(directory))
+                {
+                    includes.Add(directory);
+                }
                 foreach (string inherited in dependency.Rules.PublicDependencies)
+                {
                     ImportPublic(inherited, dependency);
+                }
             }
             foreach (string name in module.Rules.PrivateDependencies.Concat(module.Rules.PublicDependencies))
+            {
                 ImportPublic(name, module);
+            }
         }
     }
 
@@ -68,12 +88,22 @@ internal static class ModuleRulesLoader
                     new XElement("HintPath", typeof(ModuleRules).Assembly.Location), new XElement("Private", "false")),
                 modules.Select(m => new XElement("Compile", new XAttribute("Include", m.RulesFile)))));
         NativeBuilder.WriteIfChanged(path, definition.ToString());
-        var info = new ProcessStartInfo("dotnet") { WorkingDirectory = folder, UseShellExecute = false };
+        var info = new ProcessStartInfo("dotnet")
+        {
+            WorkingDirectory = folder,
+            UseShellExecute = false
+        };
         foreach (string arg in new[] { "build", path, "--nologo", "--verbosity", "quiet", "--configuration", "Release" })
+        {
             info.ArgumentList.Add(arg);
+        }
         using var process = Process.Start(info) ?? throw new InvalidOperationException("Could not start the .NET SDK.");
         process.WaitForExit();
-        if (process.ExitCode != 0) throw new InvalidOperationException($"Failed to compile {library.Name} module rules.");
-        return AssemblyLoadContext.Default.LoadFromAssemblyPath(Path.Combine(folder, "bin", "Release", "net10.0", name + ".dll"));
+        if (process.ExitCode != 0)
+        {
+            throw new InvalidOperationException($"Failed to compile {library.Name} module rules.");
+        }
+        return AssemblyLoadContext.Default.LoadFromAssemblyPath(
+            Path.Combine(folder, "bin", "Release", "net10.0", name + ".dll"));
     }
 }

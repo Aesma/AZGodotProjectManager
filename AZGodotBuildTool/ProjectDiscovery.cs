@@ -31,7 +31,10 @@ internal sealed record NativeLibrary(string Name, string Target, string Destinat
     {
         string name = Path.GetFileName(directory);
         string target = Regex.Replace(name, "[^A-Za-z0-9_]", "_");
-        if (char.IsAsciiDigit(target[0])) target = "_" + target;
+        if (char.IsAsciiDigit(target[0]))
+        {
+            target = "_" + target;
+        }
         return new(name, target, addon ? directory : Path.Combine(directory, "Binaries"), addon, []);
     }
 
@@ -51,7 +54,10 @@ internal static class ProjectDiscovery
         for (var dir = new DirectoryInfo(start); dir is not null; dir = dir.Parent)
         {
             string settings = Path.Combine(dir.FullName, "project.godot");
-            if (File.Exists(settings)) return ReadProject(dir.FullName, settings);
+            if (File.Exists(settings))
+            {
+                return ReadProject(dir.FullName, settings);
+            }
         }
         throw new InvalidOperationException($"No project.godot found in '{start}' or its parents.");
     }
@@ -72,20 +78,40 @@ internal static class ProjectDiscovery
                 continue;
             }
             var pair = line.Split('=', 2, StringSplitOptions.TrimEntries);
-            if (pair.Length != 2) continue;
+            if (pair.Length != 2)
+            {
+                continue;
+            }
             if (section == "[application]" && pair[0] == "config/features")
+            {
                 apiVersion = ReadApiVersion(pair[1], file, settings);
-            if (section != "[AZGodotBuildTool]" || pair[0] is not ("tool_path" or "godot_cpp_path")) continue;
+            }
+            if (section != "[AZGodotBuildTool]" || pair[0] is not ("tool_path" or "godot_cpp_path"))
+            {
+                continue;
+            }
             try
             {
                 // Read just the quoted value. Godot also allows a comment after it.
                 var reader = new Utf8JsonReader(Encoding.UTF8.GetBytes(pair[1]));
-                if (!reader.Read() || reader.TokenType != JsonTokenType.String) throw new JsonException();
+                if (!reader.Read() || reader.TokenType != JsonTokenType.String)
+                {
+                    throw new JsonException();
+                }
                 string value = reader.GetString()!;
-                if (string.IsNullOrWhiteSpace(value)) throw new JsonException();
+                if (string.IsNullOrWhiteSpace(value))
+                {
+                    throw new JsonException();
+                }
                 string path = Path.GetFullPath(value, root);
-                if (pair[0] == "tool_path") tool = path;
-                else bindings = path;
+                if (pair[0] == "tool_path")
+                {
+                    tool = path;
+                }
+                else
+                {
+                    bindings = path;
+                }
             }
             catch (JsonException)
             {
@@ -93,7 +119,10 @@ internal static class ProjectDiscovery
             }
         }
         if (apiVersion is null)
-            throw new InvalidOperationException($"{settings}: [application] config/features must contain a Godot version ({GodotApiRange.Supported}).");
+        {
+            throw new InvalidOperationException(
+                $"{settings}: [application] config/features must contain a Godot version ({GodotApiRange.Supported}).");
+        }
         return new(root, tool, bindings, apiVersion);
     }
 
@@ -106,10 +135,19 @@ internal static class ProjectDiscovery
             foreach (Match match in Regex.Matches(line, tokens))
             {
                 string token = match.Value;
-                if (token is ")" or "]") return null;
-                if (token[0] != '"' || !Version.TryParse(token[1..^1], out var version) || version.Revision >= 0) continue;
+                if (token is ")" or "]")
+                {
+                    return null;
+                }
+                if (token[0] != '"' || !Version.TryParse(token[1..^1], out var version) || version.Revision >= 0)
+                {
+                    continue;
+                }
                 if (!GodotApiRange.Supported.Contains(version))
-                    throw new InvalidOperationException($"{settings}: Godot {version} is outside the supported range {GodotApiRange.Supported}.");
+                {
+                    throw new InvalidOperationException(
+                        $"{settings}: Godot {version} is outside the supported range {GodotApiRange.Supported}.");
+                }
                 return version.ToString(2);
             }
         }
@@ -122,17 +160,27 @@ internal static class ProjectDiscovery
         Discover(project.Root, false, result);
         var addons = Path.Combine(project.Root, "addons");
         if (Directory.Exists(addons))
+        {
             foreach (string addon in Directory.GetDirectories(addons).Order(StringComparer.Ordinal))
+            {
                 Discover(addon, true, result);
+            }
+        }
         return result;
     }
 
     private static void Discover(string directory, bool addon, List<NativeLibrary> libraries)
     {
         var source = Path.Combine(directory, "Source");
-        if (!Directory.Exists(source)) return;
+        if (!Directory.Exists(source))
+        {
+            return;
+        }
         var modules = Directory.GetDirectories(source).Order(StringComparer.Ordinal).ToArray();
-        if (modules.Length == 0) return;
+        if (modules.Length == 0)
+        {
+            return;
+        }
         var library = NativeLibrary.FromDirectory(directory, addon);
         foreach (string directoryPath in modules)
         {
@@ -142,8 +190,17 @@ internal static class ProjectDiscovery
             {
                 switch (Path.GetExtension(file).ToLowerInvariant())
                 {
-                    case ".h": case ".hh": case ".hpp": case ".hxx": module.Headers.Add(file); break;
-                    case ".cpp": case ".cc": case ".cxx": module.Sources.Add(file); break;
+                    case ".h":
+                    case ".hh":
+                    case ".hpp":
+                    case ".hxx":
+                        module.Headers.Add(file);
+                        break;
+                    case ".cpp":
+                    case ".cc":
+                    case ".cxx":
+                        module.Sources.Add(file);
+                        break;
                 }
             }
             library.Modules.Add(module);

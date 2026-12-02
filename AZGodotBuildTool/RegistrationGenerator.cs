@@ -33,20 +33,29 @@ internal static class RegistrationGenerator
             {
                 var localClass = ReadClasses(library, source).FirstOrDefault();
                 if (localClass is not null)
-                    throw new InvalidOperationException($"{localClass.Location}: declare '{localClass.Name}' in a module header so it can be registered.");
+                {
+                    throw new InvalidOperationException(
+                        $"{localClass.Location}: declare '{localClass.Name}' in a module header so it can be registered.");
+                }
             }
             foreach (var module in library.Modules)
-            foreach (var header in module.Headers)
             {
-                string contents = File.ReadAllText(header);
-                if (ReflectionMarker.IsMatch(contents) && ReflectionMarker.IsMatch(Regex.Replace(
-                        NonCode.Replace(contents, " "), @"(?m)^\s*#\s*define\b(?:\\\r?\n|[^\r\n])*", " ")))
-                    module.ReflectedHeaders.Add(header);
-                foreach (var type in ReadClasses(library, header, contents))
+                foreach (var header in module.Headers)
                 {
-                    if (!all.TryAdd(type.Name, type))
-                        throw new InvalidOperationException(
-                            $"{type.Location}: duplicate Godot class '{type.Name}', first declared at {all[type.Name].Location}.");
+                    string contents = File.ReadAllText(header);
+                    if (ReflectionMarker.IsMatch(contents) && ReflectionMarker.IsMatch(Regex.Replace(
+                            NonCode.Replace(contents, " "), @"(?m)^\s*#\s*define\b(?:\\\r?\n|[^\r\n])*", " ")))
+                    {
+                        module.ReflectedHeaders.Add(header);
+                    }
+                    foreach (var type in ReadClasses(library, header, contents))
+                    {
+                        if (!all.TryAdd(type.Name, type))
+                        {
+                            throw new InvalidOperationException(
+                                $"{type.Location}: duplicate Godot class '{type.Name}', first declared at {all[type.Name].Location}.");
+                        }
+                    }
                 }
             }
         }
@@ -58,13 +67,21 @@ internal static class RegistrationGenerator
             var done = new HashSet<string>();
             void Visit(RegisteredClass type)
             {
-                if (done.Contains(type.Name)) return;
+                if (done.Contains(type.Name))
+                {
+                    return;
+                }
                 if (!visiting.Add(type.Name))
+                {
                     throw new InvalidOperationException($"{type.Location}: inheritance cycle at '{type.Name}'.");
+                }
                 if (all.TryGetValue(type.Parent, out var parent))
                 {
                     if (parent.Library != library)
-                        throw new InvalidOperationException($"{type.Location}: base '{type.Parent}' is in a different native library.");
+                    {
+                        throw new InvalidOperationException(
+                            $"{type.Location}: base '{type.Parent}' is in a different native library.");
+                    }
                     Visit(parent);
                 }
                 visiting.Remove(type.Name);
@@ -72,7 +89,10 @@ internal static class RegistrationGenerator
                 ordered.Add(type);
             }
 
-            foreach (var type in all.Values.Where(t => t.Library == library)) Visit(type);
+            foreach (var type in all.Values.Where(t => t.Library == library))
+            {
+                Visit(type);
+            }
             WriteRegistration(project, library, ordered);
         }
     }
@@ -80,7 +100,10 @@ internal static class RegistrationGenerator
     private static IEnumerable<RegisteredClass> ReadClasses(NativeLibrary library, string path, string? contents = null)
     {
         var text = contents ?? File.ReadAllText(path);
-        if (!text.Contains("GDCLASS", StringComparison.Ordinal)) yield break;
+        if (!text.Contains("GDCLASS", StringComparison.Ordinal))
+        {
+            yield break;
+        }
         var code = NonCode.Replace(text, m => Regex.Replace(m.Value, @"[^\n]", " "));
         var guard = Regex.Match(code, @"\A\s*(?:#\s*pragma\s+once\s*)?#\s*ifndef\s+(\w+)\s*#\s*define\s+\1\b");
         var namespaces = new Stack<string>();
@@ -91,9 +114,13 @@ internal static class RegistrationGenerator
             {
                 string directive = token.Groups["directive"].Value.Trim();
                 if (Regex.IsMatch(directive, @"^if(?:def|ndef)?\b"))
+                {
                     conditions.Push(guard.Success && token.Index < guard.Length);
+                }
                 else if (Regex.IsMatch(directive, @"^endif\b") && conditions.Count > 0)
+                {
                     conditions.Pop();
+                }
                 else if (Regex.IsMatch(directive, @"^(?:else|elif)\b") && conditions.Count > 0)
                 {
                     conditions.Pop();
@@ -106,16 +133,24 @@ internal static class RegistrationGenerator
             }
             else if (token.Value == "}")
             {
-                if (namespaces.Count > 0) namespaces.Pop();
+                if (namespaces.Count > 0)
+                {
+                    namespaces.Pop();
+                }
             }
             else
             {
                 int line = 1 + code.AsSpan(0, token.Index).Count('\n');
                 if (conditions.Contains(false))
-                    throw new InvalidOperationException($"{path}({line}): conditional GDCLASS declarations are not supported.");
+                {
+                    throw new InvalidOperationException(
+                        $"{path}({line}): conditional GDCLASS declarations are not supported.");
+                }
                 var args = Arguments.Match(code, token.Index + token.Length);
                 if (!args.Success)
+                {
                     throw new InvalidOperationException($"{path}({line}): expected GDCLASS(ClassName, BaseClass).");
+                }
                 string name = args.Groups["name"].Value;
                 string parent = Regex.Replace(args.Groups["parent"].Value, @"\s+", "").Split("::")[^1];
                 string qualified = string.Join("::", namespaces.Reverse().Where(n => n.Length != 0).Append(name));
@@ -133,7 +168,10 @@ internal static class RegistrationGenerator
         foreach (var module in library.Modules)
         {
             var owned = classes.Where(c => module.Headers.Contains(c.Header)).ToArray();
-            if (owned.Length == 0) continue;
+            if (owned.Length == 0)
+            {
+                continue;
+            }
             // Compile each class registration with its own module's definitions. They can change its C++ layout.
             var unit = new StringBuilder("#include <godot_cpp/core/class_db.hpp>\n");
             module.RegistrationSource = Path.Combine(Path.GetDirectoryName(path)!, module.Name, "classes.cpp");
@@ -150,14 +188,23 @@ internal static class RegistrationGenerator
             NativeBuilder.WriteIfChanged(module.RegistrationSource, unit.ToString());
         }
         var entries = library.Modules.SelectMany(m => m.ReflectedHeaders).Select(h => ReflectionEntry(project, h)).ToArray();
-        foreach (var entry in entries) output.AppendLine($"void {entry}();");
+        foreach (var entry in entries)
+        {
+            output.AppendLine($"void {entry}();");
+        }
         output.AppendLine("""
 
             static void initialize(godot::ModuleInitializationLevel level) {
                 if (level != godot::MODULE_INITIALIZATION_LEVEL_SCENE) return;
             """);
-        foreach (var type in classes) output.AppendLine($"    az_register_{type.Name}();");
-        foreach (var entry in entries) output.AppendLine($"    {entry}();");
+        foreach (var type in classes)
+        {
+            output.AppendLine($"    az_register_{type.Name}();");
+        }
+        foreach (var entry in entries)
+        {
+            output.AppendLine($"    {entry}();");
+        }
         output.AppendLine($$"""
             }
 

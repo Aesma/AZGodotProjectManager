@@ -37,9 +37,14 @@ internal static class Program
             string command = args[0];
             var (target, ide) = ParseOptions(args);
             if (!target.IsNative && !(command == "generate" && ide == "cmake"))
-                throw new InvalidOperationException($"Use generate --ide cmake for {target.Key} on this host; build or clean on {target.Key}.");
+            {
+                throw new InvalidOperationException(
+                    $"Use generate --ide cmake for {target.Key} on this host; build or clean on {target.Key}.");
+            }
             if (ide == "vs" && target.Platform != DesktopPlatform.Windows)
+            {
                 throw new InvalidOperationException("--ide vs requires Windows. Use --ide cmake for this target.");
+            }
             var project = ProjectDiscovery.Find(Environment.CurrentDirectory);
             Directory.CreateDirectory(project.BuildDirectory);
             using var buildLock = new FileStream(Path.Combine(project.BuildDirectory, "build.lock"),
@@ -55,10 +60,21 @@ internal static class Program
                 ? PrebuiltAddonValidator.Validate(project, libraries, target) : 0;
             if (libraries.Count == 0)
             {
-                if (ide == "vs") VisualStudioProjectGenerator.Generate(project, libraries, null, target);
-                else if (ide == "cmake") NativeBuilder.GenerateCMake(project, libraries, project.BindingsPath, target);
-                else if (command == "rebuild") Clean(project, target);
-                Console.WriteLine(prebuilt == 0 ? "No native modules found." : $"Prebuilt extensions ready: {prebuilt} ({target.Feature}).");
+                if (ide == "vs")
+                {
+                    VisualStudioProjectGenerator.Generate(project, libraries, null, target);
+                }
+                else if (ide == "cmake")
+                {
+                    NativeBuilder.GenerateCMake(project, libraries, project.BindingsPath, target);
+                }
+                else if (command == "rebuild")
+                {
+                    Clean(project, target);
+                }
+                Console.WriteLine(prebuilt == 0
+                    ? "No native modules found."
+                    : $"Prebuilt extensions ready: {prebuilt} ({target.Feature}).");
                 return 0;
             }
             string bindings = target.IsNative ? FindBindings(project) : project.BindingsPath;
@@ -69,13 +85,19 @@ internal static class Program
                 VisualStudioProjectGenerator.Generate(project, libraries, bindings, target);
                 return 0;
             }
-            foreach (var library in libraries) ModuleRulesLoader.Load(project, library, target);
+            foreach (var library in libraries)
+            {
+                ModuleRulesLoader.Load(project, library, target);
+            }
             if (command == "generate")
             {
                 NativeBuilder.GenerateCMake(project, libraries, bindings, target);
                 return 0;
             }
-            if (command == "rebuild") Clean(project, target);
+            if (command == "rebuild")
+            {
+                Clean(project, target);
+            }
             NativeBuilder.Build(project, libraries, bindings, target);
             ExtensionManifest.Deploy(project, libraries, target);
             return 0;
@@ -99,21 +121,32 @@ internal static class Program
             switch (args[i])
             {
                 case "--platform" when value is "windows" or "linux" or "macos":
-                    platform = Enum.Parse<DesktopPlatform>(value, true); break;
+                    platform = Enum.Parse<DesktopPlatform>(value, true);
+                    break;
                 case "--arch" when value is "x64" or "x86_64" or "arm64":
-                    arch = value == "arm64" ? value : "x86_64"; break;
+                    arch = value == "arm64" ? value : "x86_64";
+                    break;
                 case "--config" when value is "debug" or "release":
-                    config = value == "debug" ? "Debug" : "Release"; break;
+                    config = value == "debug" ? "Debug" : "Release";
+                    break;
                 case "--ide" when args[0] == "generate" && value is ("cmake" or "vs"):
-                    ide = value; break;
-                default: throw new InvalidOperationException($"Unknown option: {args[i]} {value}. See AZGodotBuildTool --help.");
+                    ide = value;
+                    break;
+                default:
+                    throw new InvalidOperationException($"Unknown option: {args[i]} {value}. See AZGodotBuildTool --help.");
             }
         }
-        arch ??= platform == BuildTarget.HostPlatform ? BuildTarget.HostArch : platform == DesktopPlatform.MacOS ? "arm64" : "x86_64";
+        arch ??= platform == BuildTarget.HostPlatform
+            ? BuildTarget.HostArch
+            : platform == DesktopPlatform.MacOS ? "arm64" : "x86_64";
         if (platform == DesktopPlatform.Windows && arch != "x86_64")
+        {
             throw new InvalidOperationException("The Windows backend currently supports x64.");
+        }
         if (args[0] == "generate")
+        {
             ide ??= platform == DesktopPlatform.Windows && platform == BuildTarget.HostPlatform ? "vs" : "cmake";
+        }
         return (new BuildTarget(platform, arch, config), ide);
     }
 
@@ -128,10 +161,14 @@ internal static class Program
     {
         string bindings = project.BindingsPath;
         if (!File.Exists(Path.Combine(bindings, "CMakeLists.txt")))
+        {
             throw new InvalidOperationException($"godot-cpp not found at '{bindings}'. See AZGodotBuildTool --help.");
+        }
         string apiFile = $"extension_api-{project.ApiVersion.Replace('.', '-')}.json";
         if (!File.Exists(Path.Combine(bindings, "gdextension", apiFile)))
+        {
             throw new InvalidOperationException($"Expected godot-cpp with gdextension/{apiFile} at '{bindings}'.");
+        }
         return bindings;
     }
 }

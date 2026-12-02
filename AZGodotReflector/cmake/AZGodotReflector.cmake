@@ -2,7 +2,12 @@ include_guard(GLOBAL)
 
 # AZREFLECT_TOOL may point to a published DLL or apphost on the build host.
 function(azreflect_generate target)
-    cmake_parse_arguments(ARG "" "HEADER;ENTRY" "INCLUDES;DEFINITIONS;SOURCE_INCLUDES;SOURCE_DEFINITIONS;PLUGINS;PLUGIN_PATHS" ${ARGN})
+    cmake_parse_arguments(ARG
+        ""
+        "HEADER;ENTRY"
+        "INCLUDES;DEFINITIONS;SOURCE_INCLUDES;SOURCE_DEFINITIONS;PLUGINS;PLUGIN_PATHS"
+        ${ARGN}
+    )
     if(NOT TARGET "${target}" OR NOT ARG_HEADER OR ARG_UNPARSED_ARGUMENTS)
         message(FATAL_ERROR "azreflect_generate(target HEADER file [ENTRY symbol] [INCLUDES ...] [DEFINITIONS ...] [PLUGINS targets...] [PLUGIN_PATHS files...])")
     endif()
@@ -127,11 +132,21 @@ function(azreflect_generate target)
         list(APPEND options --plugin "$<TARGET_FILE:${plugin}>")
         list(APPEND deps "${plugin}")
     endforeach()
-    add_custom_command(OUTPUT "${out}" BYPRODUCTS "${dir}/reflection.json"
-        COMMAND ${command} --header "${header}" --output "${out}" --entry "${ARG_ENTRY}"
-            --args "${args}" --depfile "${dir}/reflection.d" ${options}
-        DEPFILE "${dir}/reflection.d" DEPENDS ${deps}
-        COMMENT "Reflecting ${header}" VERBATIM)
+    add_custom_command(
+        OUTPUT "${out}"
+        BYPRODUCTS "${dir}/reflection.json"
+        COMMAND ${command}
+            --header "${header}"
+            --output "${out}"
+            --entry "${ARG_ENTRY}"
+            --args "${args}"
+            --depfile "${dir}/reflection.d"
+            ${options}
+        DEPFILE "${dir}/reflection.d"
+        DEPENDS ${deps}
+        COMMENT "Reflecting ${header}"
+        VERBATIM
+    )
     target_sources("${target}" PRIVATE "${out}")
     set(codegen "${target}_${ARG_ENTRY}_codegen")
     add_custom_target("${codegen}" DEPENDS "${out}")
