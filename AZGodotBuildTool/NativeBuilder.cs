@@ -32,7 +32,7 @@ internal static class NativeBuilder
     public static string PrepareIde(GodotProject project, List<NativeLibrary> libraries, string bindings, BuildTarget target)
     {
         var build = Configure(project, libraries, bindings, target);
-        RunCMake(project.Root, "--build", build, "--config", target.Configuration, "--target", "generate_bindings");
+        GenerateHeaders(project, libraries, target, build);
         return build;
     }
 
@@ -47,12 +47,19 @@ internal static class NativeBuilder
             return;
         }
         var build = ConfigureTree(project, source, target);
-        RunCMake(project.Root, "--build", build, "--config", target.Configuration, "--target", "generate_bindings");
+        GenerateHeaders(project, libraries, target, build);
         if (target.Platform != DesktopPlatform.Windows) Console.WriteLine($"Compilation database: {Path.Combine(build, "compile_commands.json")}");
     }
 
     private static string BuildDirectory(GodotProject project, BuildTarget target) =>
         target.ConfigPath(Path.Combine(project.BuildDirectory, "native", project.ApiVersion));
+
+    private static void GenerateHeaders(GodotProject project, List<NativeLibrary> libraries, BuildTarget target, string build)
+    {
+        string goal = libraries.SelectMany(l => l.Modules).Any(m => m.ReflectedHeaders.Count > 0)
+            ? "azreflect_generate_all" : "generate_bindings";
+        RunCMake(project.Root, "--build", build, "--config", target.Configuration, "--target", goal);
+    }
 
     private static string Configure(GodotProject project, List<NativeLibrary> libraries, string bindings, BuildTarget target) =>
         ConfigureTree(project, WriteProject(project, libraries, bindings, target), target);
@@ -83,11 +90,17 @@ internal static class NativeBuilder
         string template = config == "Debug" ? "template_debug" : "template_release";
         cmake.AppendLine($"set(GODOTCPP_TARGET {template} CACHE STRING \"\" FORCE)");
         if (libraries.Count > 0) cmake.AppendLine("add_subdirectory(\"${AZGODOTBUILDTOOL_GODOT_CPP}\" godot-cpp)");
+        if (libraries.Count > 0)
+            cmake.AppendLine($"set(AZREFLECT_SDK {ProjectPath(AppContext.BaseDirectory)} CACHE PATH \"AZGodotReflector installation on the build host\")");
+        if (libraries.SelectMany(l => l.Modules).Any(m => m.ReflectedHeaders.Count != 0))
+            cmake.AppendLine("include(\"${AZREFLECT_SDK}/cmake/AZGodotReflector.cmake\")");
         foreach (var library in libraries)
         {
             var id = library.Target;
             cmake.AppendLine($"add_library({id} SHARED");
             cmake.AppendLine($"    {ProjectPath(library.RegistrationFile(project))}");
+            foreach (var module in library.Modules)
+                if (module.RegistrationSource != null) cmake.AppendLine($"    {ProjectPath(module.RegistrationSource)}");
             foreach (var file in library.Sources) cmake.AppendLine($"    {ProjectPath(file)}");
             cmake.AppendLine(")");
             cmake.AppendLine($"target_link_libraries({id} PRIVATE godot::cpp");
@@ -97,11 +110,25 @@ internal static class NativeBuilder
                 cmake.AppendLine($"    {Quote(system)}");
             cmake.AppendLine(")");
             cmake.AppendLine($"target_compile_features({id} PRIVATE cxx_std_17)");
+            cmake.AppendLine($"target_include_directories({id} PRIVATE \"${{AZREFLECT_SDK}}/include\")");
             foreach (var module in library.Modules)
-                WriteSourceIncludes(cmake, module.Sources, module.IncludeDirectories);
-            // This generated translation unit includes the registered headers of every module.
-            WriteSourceIncludes(cmake, [library.RegistrationFile(project)],
-                library.Modules.SelectMany(m => m.IncludeDirectories).Distinct());
+            {
+                List<string> sources = [.. module.Sources];
+                if (module.RegistrationSource != null) sources.Add(module.RegistrationSource);
+                WriteSourceIncludes(cmake, sources, module.IncludeDirectories);
+                if (sources.Count > 0 && module.Rules.PrivateDefinitions.Count > 0)
+                    cmake.AppendLine($"set_property(SOURCE {string.Join(' ', sources.Select(ProjectPath))} APPEND PROPERTY COMPILE_DEFINITIONS {string.Join(' ', module.Rules.PrivateDefinitions.Select(Quote))})");
+                foreach (var header in module.ReflectedHeaders)
+                {
+                    cmake.AppendLine($"azreflect_generate({id} HEADER {ProjectPath(header)} ENTRY {RegistrationGenerator.ReflectionEntry(project, header)}");
+                    cmake.AppendLine($"    SOURCE_INCLUDES {string.Join(' ', module.IncludeDirectories.Select(ProjectPath))}");
+                    if (module.Rules.PrivateDefinitions.Count > 0)
+                        cmake.AppendLine($"    SOURCE_DEFINITIONS {string.Join(' ', module.Rules.PrivateDefinitions.Select(Quote))}");
+                    if (module.Rules.ReflectionProcessors.Count > 0)
+                        cmake.AppendLine($"    PLUGIN_PATHS {string.Join(' ', module.Rules.ReflectionProcessors.Select(module.ResolvePath).Select(ProjectPath))}");
+                    cmake.AppendLine(")");
+                }
+            }
             var binary = StagedBinary(project, library, target);
             var stage = ProjectPath(Path.GetDirectoryName(binary)!);
             var suffix = config.ToUpperInvariant();

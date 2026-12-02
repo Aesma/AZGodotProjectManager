@@ -85,6 +85,10 @@ The build tool discovers game modules under `Source/<Module>/` and links them in
 
 The tool registers ordinary `GDCLASS` types declared in module headers at the scene initialization level, with base classes first. Bind methods, properties, and signals in the class's own `_bind_methods()`. The build deploys the libraries and writes their platform mappings to each `.gdextension` file.
 
+### Header reflection
+
+The NativeDemo gameplay module also uses the C# header generator. Install host LLVM/libclang or set `AZREFLECT_LIBCLANG` to its shared library before building the demo. Module headers with `GD_CLASS` or `GD_STRUCT` participate in reflection. Configure host processor libraries through `ModuleRules.ReflectionProcessors`. [Reflection setup, markers and examples](AZGodotReflector/README.md)
+
 ## Package the project manager for Windows
 
 Run the packaging script from the repository root with the path to your Godot 4.7.2 editor.

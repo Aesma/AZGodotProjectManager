@@ -35,6 +35,8 @@ public class ModuleRules
     public List<string> PrivateDependencies { get; } = [];
     public List<string> PublicDependencies { get; } = [];
     public List<string> PrivateIncludePaths { get; } = [];
+    public List<string> PrivateDefinitions { get; } = [];
+    public List<string> ReflectionProcessors { get; } = [];
     public List<string> PrivateLibraries { get; } = [];
     public List<string> SystemLibraries { get; } = [];
     public List<string> RuntimeDependencies { get; } = [];
@@ -48,6 +50,8 @@ internal sealed class NativeModule(string root)
     public string Name => Path.GetFileName(Root);
     public string RulesFile => Path.Combine(Root, Name + ".Build.cs");
     public List<string> Headers { get; } = [];
+    public List<string> ReflectedHeaders { get; } = [];
+    public string? RegistrationSource { get; set; }
     public List<string> Sources { get; } = [];
     public ModuleRules Rules { get; set; } = new();
     public List<string> IncludeDirectories { get; } = [];

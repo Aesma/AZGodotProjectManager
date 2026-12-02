@@ -78,6 +78,8 @@ dotnet ../../AZGodotBuildTool/bin/Debug/net10.0/AZGodotBuildTool.dll generate --
 
 ### 模块与 addon
 
+NativeDemo 的 Gameplay 模块使用 C# 反射生成器。构建示例前先安装主机 LLVM/libclang，或将 `AZREFLECT_LIBCLANG` 指向相应的动态库。游戏和 addon 均可使用 `GD_CLASS`、`GD_STRUCT` 及外部处理器。[反射标记、Inspector 行为与接入示例](AZGodotReflector/README.md)
+
 构建工具从 `Source/<Module>/` 发现游戏模块，将它们链接为一个游戏库。在 `addons/<addon>/Source/<Module>/` 下，每个 addon 的模块会链接为该 addon 自己的库。可选的 `<Module>.Build.cs` 用于声明模块依赖、头文件目录、链接库和运行时文件。
 
 - 游戏的 `Gameplay` 私有依赖 `GameData`，用它提供的接口读取存档数据。SQLite 的配置集中在 `GameData` 中。[Gameplay 构建规则](examples/NativeDemo/Source/Gameplay/Gameplay.Build.cs) · [GameData 构建规则](examples/NativeDemo/Source/GameData/GameData.Build.cs)

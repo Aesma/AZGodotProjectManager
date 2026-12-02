@@ -7,6 +7,7 @@
     <ImplicitUsings>enable</ImplicitUsings>
   </PropertyGroup>
   <ItemGroup>
+    <ProjectReference Include="../AZGodotReflector/AZGodotReflector.csproj" />
     <EmbeddedResource Include="../AZGodotProjectManager/scripts/godot_api_range.json" LogicalName="godot_api_range.json" />
   </ItemGroup>
 </Project>

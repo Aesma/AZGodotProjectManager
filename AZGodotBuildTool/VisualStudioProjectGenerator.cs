@@ -12,7 +12,8 @@ internal static class VisualStudioProjectGenerator
     private const string CppProjectType = "{BC8A1FFA-BEE3-4634-8014-F334798102B3}";
     private const string SolutionFolderType = "{2150E333-8FDC-42A3-9474-1A3956D46DE8}";
 
-    private sealed record IndexModel(string Build, Dictionary<NativeModule, string> ModuleIncludes);
+    private sealed record ModuleIndex(string Includes, string Definitions);
+    private sealed record IndexModel(string Build, Dictionary<NativeModule, ModuleIndex> Modules);
 
     public static void Generate(GodotProject project, List<NativeLibrary> libraries, string? bindings, BuildTarget target)
     {
@@ -30,7 +31,8 @@ internal static class VisualStudioProjectGenerator
                 foreach (var library in libraries) ModuleRulesLoader.Load(project, library, variant);
                 var build = NativeBuilder.PrepareIde(project, libraries, bindings, variant);
                 models.Add(config, new(build, libraries.SelectMany(l => l.Modules)
-                    .ToDictionary(m => m, m => string.Join(';', m.IncludeDirectories))));
+                    .ToDictionary(m => m, m => new ModuleIndex(string.Join(';', m.IncludeDirectories),
+                        string.Join(';', m.Rules.PrivateDefinitions)))));
             }
 
         string invocation = ToolCommand(project);
@@ -122,8 +124,14 @@ internal static class VisualStudioProjectGenerator
             var item = Item(kind, folder, path);
             if (kind != "None")
                 foreach (var (config, model) in models)
+                {
+                    var settings = model.Modules[module];
                     item.Add(new XElement(Ms + "AdditionalIncludeDirectories", Condition(config),
-                        model.ModuleIncludes[module] + ";%(AdditionalIncludeDirectories)"));
+                        settings.Includes + ";%(AdditionalIncludeDirectories)"));
+                    if (settings.Definitions.Length > 0)
+                        item.Add(new XElement(Ms + "PreprocessorDefinitions", Condition(config),
+                            settings.Definitions + ";%(PreprocessorDefinitions)"));
+                }
             sources.Add(item);
         }
         root.Add(sources, Import("Microsoft.Cpp.targets"));

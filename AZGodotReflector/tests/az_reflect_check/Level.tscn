@@ -1,0 +1,4 @@
+[gd_scene format=3]
+[ext_resource type="PackedScene" path="res://addons/az_reflect_check/Weapon.tscn" id="1"]
+[node name="Level" type="Node"]
+[node name="Weapon" parent="." instance=ExtResource("1")]
