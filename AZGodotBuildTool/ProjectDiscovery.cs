@@ -17,7 +17,7 @@ internal sealed record GodotApiRange(int Major, int MinMinor, int MaxMinor)
     }
 }
 
-internal sealed record GodotProject(string Root, string? ToolPath, string BindingsPath, string ApiVersion)
+internal sealed record GodotProject(string Root, string? BuildToolPath, string GodotCppSourceDir, string ApiVersion)
 {
     public string BuildDirectory => Path.Combine(Root, ".build");
 }
@@ -64,8 +64,8 @@ internal static class ProjectDiscovery
 
     private static GodotProject ReadProject(string root, string settings)
     {
-        string? tool = null;
-        string bindings = Path.Combine(root, ".build", "godot-cpp");
+        string? buildToolPath = null;
+        string godotCppSourceDir = Path.Combine(root, ".build", "godot-cpp");
         string section = "";
         string? apiVersion = null;
         using var file = File.OpenText(settings);
@@ -106,11 +106,11 @@ internal static class ProjectDiscovery
                 string path = Path.GetFullPath(value, root);
                 if (pair[0] == "tool_path")
                 {
-                    tool = path;
+                    buildToolPath = path;
                 }
                 else
                 {
-                    bindings = path;
+                    godotCppSourceDir = path;
                 }
             }
             catch (JsonException)
@@ -123,7 +123,7 @@ internal static class ProjectDiscovery
             throw new InvalidOperationException(
                 $"{settings}: [application] config/features must contain a Godot version ({GodotApiRange.Supported}).");
         }
-        return new(root, tool, bindings, apiVersion);
+        return new(root, buildToolPath, godotCppSourceDir, apiVersion);
     }
 
     private static string? ReadApiVersion(string value, TextReader file, string settings)

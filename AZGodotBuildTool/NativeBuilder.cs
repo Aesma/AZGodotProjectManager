@@ -12,9 +12,9 @@ internal static class NativeBuilder
     public static string StagedBinary(GodotProject project, NativeLibrary library, BuildTarget target) =>
         Path.Combine(StageDirectory(project, target), library.Target, library.BinaryName(target));
 
-    public static void Build(GodotProject project, List<NativeLibrary> libraries, string bindings, BuildTarget target)
+    public static void Build(GodotProject project, List<NativeLibrary> libraries, string godotCppSourceDir, BuildTarget target)
     {
-        var build = Configure(project, libraries, bindings, target);
+        var build = Configure(project, libraries, godotCppSourceDir, target);
         string[] parallel = Environment.GetEnvironmentVariable("CMAKE_BUILD_PARALLEL_LEVEL") is null ? ["--parallel"] : [];
         RunCMake(project.Root, ["--build", build, "--config", target.Configuration, .. parallel]);
     }
@@ -31,16 +31,16 @@ internal static class NativeBuilder
         }
     }
 
-    public static string PrepareIde(GodotProject project, List<NativeLibrary> libraries, string bindings, BuildTarget target)
+    public static string PrepareIde(GodotProject project, List<NativeLibrary> libraries, string godotCppSourceDir, BuildTarget target)
     {
-        var build = Configure(project, libraries, bindings, target);
+        var build = Configure(project, libraries, godotCppSourceDir, target);
         GenerateHeaders(project, libraries, target, build);
         return build;
     }
 
-    public static void GenerateCMake(GodotProject project, List<NativeLibrary> libraries, string bindings, BuildTarget target)
+    public static void GenerateCMake(GodotProject project, List<NativeLibrary> libraries, string godotCppSourceDir, BuildTarget target)
     {
-        var source = WriteProject(project, libraries, bindings, target);
+        var source = WriteProject(project, libraries, godotCppSourceDir, target);
         Console.WriteLine($"CMake project: {Path.Combine(source, "CMakeLists.txt")}");
         if (libraries.Count == 0)
         {
@@ -69,10 +69,10 @@ internal static class NativeBuilder
         RunCMake(project.Root, "--build", build, "--config", target.Configuration, "--target", goal);
     }
 
-    private static string Configure(GodotProject project, List<NativeLibrary> libraries, string bindings, BuildTarget target) =>
-        ConfigureTree(project, WriteProject(project, libraries, bindings, target), target);
+    private static string Configure(GodotProject project, List<NativeLibrary> libraries, string godotCppSourceDir, BuildTarget target) =>
+        ConfigureTree(project, WriteProject(project, libraries, godotCppSourceDir, target), target);
 
-    private static string WriteProject(GodotProject project, List<NativeLibrary> libraries, string bindings, BuildTarget target)
+    private static string WriteProject(GodotProject project, List<NativeLibrary> libraries, string godotCppSourceDir, BuildTarget target)
     {
         var source = target.ConfigPath(Path.Combine(project.BuildDirectory, "cmake"));
         string config = target.Configuration;
@@ -80,7 +80,7 @@ internal static class NativeBuilder
         string rootPath = Path.GetRelativePath(source, project.Root).Replace('\\', '/');
         cmake.AppendLine("cmake_minimum_required(VERSION 3.21)");
         cmake.AppendLine($"get_filename_component(AZGODOTBUILDTOOL_ROOT \"${{CMAKE_CURRENT_LIST_DIR}}/{rootPath}\" ABSOLUTE)");
-        cmake.AppendLine($"set(AZGODOTBUILDTOOL_GODOT_CPP {ProjectPath(bindings)} CACHE PATH \"godot-cpp source directory\")");
+        cmake.AppendLine($"set(AZGODOTBUILDTOOL_GODOT_CPP {ProjectPath(godotCppSourceDir)} CACHE PATH \"godot-cpp source directory\")");
         cmake.AppendLine($"set(CMAKE_BUILD_TYPE {config} CACHE STRING \"Build configuration\")");
         if (target.Platform == DesktopPlatform.MacOS)
         {
@@ -247,7 +247,7 @@ internal static class NativeBuilder
             !File.Exists(stamp) || File.ReadAllText(stamp) != fingerprint)
         {
             var generator = target.Platform == DesktopPlatform.Windows ? new[] { "-A", "x64" } : ["-G", "Ninja"];
-            RunCMake(project.Root, ["-S", source, "-B", build, .. generator, $"-DAZGODOTBUILDTOOL_GODOT_CPP={project.BindingsPath}"]);
+            RunCMake(project.Root, ["-S", source, "-B", build, .. generator, $"-DAZGODOTBUILDTOOL_GODOT_CPP={project.GodotCppSourceDir}"]);
             WriteIfChanged(stamp, fingerprint);
         }
         return build;

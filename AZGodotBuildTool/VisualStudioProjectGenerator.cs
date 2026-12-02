@@ -15,7 +15,7 @@ internal static class VisualStudioProjectGenerator
     private sealed record ModuleIndex(string Includes, string Definitions);
     private sealed record IndexModel(string Build, Dictionary<NativeModule, ModuleIndex> Modules);
 
-    public static void Generate(GodotProject project, List<NativeLibrary> libraries, string? bindings, BuildTarget target)
+    public static void Generate(GodotProject project, List<NativeLibrary> libraries, string? godotCppSourceDir, BuildTarget target)
     {
         var name = Path.GetFileName(project.Root);
         var solution = Path.Combine(project.Root, name + ".AZGodotBuildTool.sln");
@@ -24,7 +24,7 @@ internal static class VisualStudioProjectGenerator
         var projects = libraries.Count > 0 ? libraries : [NativeLibrary.FromDirectory(project.Root, false)];
         var files = new Dictionary<string, string> { [solution] = Solution(projects) };
         var models = new Dictionary<string, IndexModel>();
-        if (bindings is not null)
+        if (godotCppSourceDir is not null)
         {
             foreach (var config in Configs)
             {
@@ -33,7 +33,7 @@ internal static class VisualStudioProjectGenerator
                 {
                     ModuleRulesLoader.Load(project, library, variant);
                 }
-                var build = NativeBuilder.PrepareIde(project, libraries, bindings, variant);
+                var build = NativeBuilder.PrepareIde(project, libraries, godotCppSourceDir, variant);
                 models.Add(config, new(build, libraries.SelectMany(l => l.Modules)
                     .ToDictionary(m => m, m => new ModuleIndex(string.Join(';', m.IncludeDirectories),
                         string.Join(';', m.Rules.PrivateDefinitions)))));
@@ -79,21 +79,21 @@ internal static class VisualStudioProjectGenerator
 
     private static string ToolCommand(GodotProject project)
     {
-        var tool = project.ToolPath ?? Environment.ProcessPath
+        var buildToolPath = project.BuildToolPath ?? Environment.ProcessPath
             ?? throw new InvalidOperationException("Cannot locate the AZGodotBuildTool executable.");
-        if (!File.Exists(tool))
+        if (!File.Exists(buildToolPath))
         {
-            throw new InvalidOperationException($"AZGodotBuildTool tool not found: {tool}");
+            throw new InvalidOperationException($"AZGodotBuildTool tool not found: {buildToolPath}");
         }
-        if (Path.GetExtension(tool).Equals(".dll", StringComparison.OrdinalIgnoreCase))
+        if (Path.GetExtension(buildToolPath).Equals(".dll", StringComparison.OrdinalIgnoreCase))
         {
-            return $"dotnet \"{tool}\"";
+            return $"dotnet \"{buildToolPath}\"";
         }
-        if (project.ToolPath is null && Path.GetFileNameWithoutExtension(tool).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
+        if (project.BuildToolPath is null && Path.GetFileNameWithoutExtension(buildToolPath).Equals("dotnet", StringComparison.OrdinalIgnoreCase))
         {
-            return $"\"{tool}\" \"{typeof(Program).Assembly.Location}\"";
+            return $"\"{buildToolPath}\" \"{typeof(Program).Assembly.Location}\"";
         }
-        return $"\"{tool}\"";
+        return $"\"{buildToolPath}\"";
     }
 
     private static string ProjectFile(NativeLibrary library, string folder, string invocation,

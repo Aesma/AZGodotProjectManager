@@ -56,7 +56,7 @@ static func cpp_api_issue(api: String, sdk: String) -> Dictionary:
 		}
 	return {}
 
-static func tool_path() -> String:
+static func build_tool_path() -> String:
 	var bundled := OS.get_executable_path().get_base_dir().path_join("BuildTool/AZGodotBuildTool.dll")
 	if FileAccess.file_exists(bundled):
 		return bundled
@@ -199,7 +199,7 @@ static func create(parent: String, title: String, cpp: bool, editor_version := "
 		"error": "" if err == OK else TranslationServer.translate("Could not create project: %s") % error_string(err)
 	}
 
-static func enable_cpp(root: String, sdk: String, tool: String) -> Dictionary:
+static func enable_cpp(root: String, sdk: String, build_tool_path: String) -> Dictionary:
 	var cfg := ConfigFile.new()
 	var path := settings(root)
 	if cfg.load(path) != OK:
@@ -207,8 +207,8 @@ static func enable_cpp(root: String, sdk: String, tool: String) -> Dictionary:
 	var problem := cpp_api_issue(project_api(cfg), sdk)
 	if not problem.is_empty():
 		return problem
-	if not FileAccess.file_exists(tool):
-		return {"issue": "AZGodotBuildTool.dll not found: %s", "args": [tool]}
+	if not FileAccess.file_exists(build_tool_path):
+		return {"issue": "AZGodotBuildTool.dll not found: %s", "args": [build_tool_path]}
 	var text := FileAccess.get_file_as_string(path)
 	var lines := text.split("\n")
 	var begin := -1
@@ -221,7 +221,7 @@ static func enable_cpp(root: String, sdk: String, tool: String) -> Dictionary:
 			end = i
 			break
 	var newline := "\r" if text.contains("\r\n") else ""
-	var keys := {"tool_path": tool, "godot_cpp_path": sdk}
+	var keys := {"tool_path": build_tool_path, "godot_cpp_path": sdk}
 	if begin < 0:
 		lines.append("[" + SECTION + "]" + newline)
 		end = lines.size()

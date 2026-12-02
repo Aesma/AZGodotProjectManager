@@ -451,8 +451,8 @@ func _create_confirmed() -> void:
 		if not problem.is_empty():
 			UI.notice(create_dialog, "C++ tools are not ready", tr(problem.issue) % problem.get("args", []))
 			return
-		if not FileAccess.file_exists(Projects.tool_path()):
-			UI.notice(create_dialog, "C++ tools are not ready", tr("Build tool not found: %s") % Projects.tool_path())
+		if not FileAccess.file_exists(Projects.build_tool_path()):
+			UI.notice(create_dialog, "C++ tools are not ready", tr("Build tool not found: %s") % Projects.build_tool_path())
 			return
 	var parent := Projects.normalize(new_parent.text.strip_edges())
 	var result := Projects.create(parent, new_name.text, cpp, environment.engine_version)
@@ -560,7 +560,7 @@ func _environment_ready() -> bool:
 	return (
 		not environment.sdk_path.is_empty()
 		and Projects.sdk_valid(environment.sdk_path)
-		and FileAccess.file_exists(Projects.tool_path())
+		and FileAccess.file_exists(Projects.build_tool_path())
 	)
 
 func request_enable(path: String) -> void:
@@ -573,7 +573,7 @@ func request_enable(path: String) -> void:
 		environment.sdk_note.text = (
 			"A compatible godot-cpp is required to enable C++."
 			if not Projects.sdk_valid(environment.sdk_path)
-			else tr("Build tool not found: %s") % Projects.tool_path()
+			else tr("Build tool not found: %s") % Projects.build_tool_path()
 		)
 		return
 	selected = path
@@ -589,18 +589,18 @@ func _next_build() -> void:
 	queue.remove_at(0)
 	building = path
 	var sdk: String = environment.sdk_path
-	var tool := Projects.tool_path()
+	var build_tool_path := Projects.build_tool_path()
 	projects[path] = {"build": "building"}
 	logs[path] = ""
 	_save()
 	log_panel.show()
 	refresh()
-	var problem := Projects.enable_cpp(path, sdk, tool)
+	var problem := Projects.enable_cpp(path, sdk, build_tool_path)
 	if problem.is_empty():
 		var ide := "vs" if OS.get_name() == "Windows" else "cmake"
 		for args in [PackedStringArray(["generate", "--ide", ide]), PackedStringArray(["build"])]:
 			_append_log(path, "> AZGodotBuildTool " + " ".join(args) + "\n")
-			var result := await Runner.build(get_tree(), path, tool, args, func(chunk): _append_log(path, chunk))
+			var result := await Runner.build(get_tree(), path, build_tool_path, args, func(chunk): _append_log(path, chunk))
 			if result.code != 0:
 				if result.has("issue"):
 					problem = {"issue": result.issue, "args": result.get("args", [])}

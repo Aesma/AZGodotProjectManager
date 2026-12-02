@@ -66,7 +66,7 @@ internal static class Program
                 }
                 else if (ide == "cmake")
                 {
-                    NativeBuilder.GenerateCMake(project, libraries, project.BindingsPath, target);
+                    NativeBuilder.GenerateCMake(project, libraries, project.GodotCppSourceDir, target);
                 }
                 else if (command == "rebuild")
                 {
@@ -77,12 +77,12 @@ internal static class Program
                     : $"Prebuilt extensions ready: {prebuilt} ({target.Feature}).");
                 return 0;
             }
-            string bindings = target.IsNative ? FindBindings(project) : project.BindingsPath;
+            string godotCppSourceDir = target.IsNative ? GetGodotCppSourceDir(project) : project.GodotCppSourceDir;
             ExtensionManifest.CheckDestinations(libraries);
             RegistrationGenerator.Generate(project, libraries);
             if (ide == "vs")
             {
-                VisualStudioProjectGenerator.Generate(project, libraries, bindings, target);
+                VisualStudioProjectGenerator.Generate(project, libraries, godotCppSourceDir, target);
                 return 0;
             }
             foreach (var library in libraries)
@@ -91,14 +91,14 @@ internal static class Program
             }
             if (command == "generate")
             {
-                NativeBuilder.GenerateCMake(project, libraries, bindings, target);
+                NativeBuilder.GenerateCMake(project, libraries, godotCppSourceDir, target);
                 return 0;
             }
             if (command == "rebuild")
             {
                 Clean(project, target);
             }
-            NativeBuilder.Build(project, libraries, bindings, target);
+            NativeBuilder.Build(project, libraries, godotCppSourceDir, target);
             ExtensionManifest.Deploy(project, libraries, target);
             return 0;
         }
@@ -157,18 +157,18 @@ internal static class Program
         Console.WriteLine($"Cleaned {target.Key} {target.Configuration}.");
     }
 
-    private static string FindBindings(GodotProject project)
+    private static string GetGodotCppSourceDir(GodotProject project)
     {
-        string bindings = project.BindingsPath;
-        if (!File.Exists(Path.Combine(bindings, "CMakeLists.txt")))
+        string godotCppSourceDir = project.GodotCppSourceDir;
+        if (!File.Exists(Path.Combine(godotCppSourceDir, "CMakeLists.txt")))
         {
-            throw new InvalidOperationException($"godot-cpp not found at '{bindings}'. See AZGodotBuildTool --help.");
+            throw new InvalidOperationException($"godot-cpp not found at '{godotCppSourceDir}'. See AZGodotBuildTool --help.");
         }
         string apiFile = $"extension_api-{project.ApiVersion.Replace('.', '-')}.json";
-        if (!File.Exists(Path.Combine(bindings, "gdextension", apiFile)))
+        if (!File.Exists(Path.Combine(godotCppSourceDir, "gdextension", apiFile)))
         {
-            throw new InvalidOperationException($"Expected godot-cpp with gdextension/{apiFile} at '{bindings}'.");
+            throw new InvalidOperationException($"Expected godot-cpp with gdextension/{apiFile} at '{godotCppSourceDir}'.");
         }
-        return bindings;
+        return godotCppSourceDir;
     }
 }

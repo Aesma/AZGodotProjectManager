@@ -55,14 +55,14 @@ static func run(
 static func build(
 	tree: SceneTree,
 	root: String,
-	tool: String,
+	build_tool_path: String,
 	command: PackedStringArray,
 	output: Callable
 ) -> Dictionary:
 	# The CLI discovers project.godot from its working directory. Only the child changes directory.
 	if OS.get_name() == "Windows":
 		var quoted := PackedStringArray()
-		for argument in PackedStringArray([tool]) + command:
+		for argument in PackedStringArray([build_tool_path]) + command:
 			quoted.append("'" + argument.replace("'", "''") + "'")
 		var script := "[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)\n$ErrorActionPreference='Stop'\nSet-Location -LiteralPath '%s'\n& dotnet %s\nexit $LASTEXITCODE" % [root.replace("'", "''"), " ".join(quoted)]
 		var encoded := Marshalls.raw_to_base64(script.to_utf16_buffer())
@@ -72,6 +72,6 @@ static func build(
 			["-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", encoded],
 			output
 		)
-	var args := PackedStringArray(["-c", 'cd "$1" && shift && exec "$@"', "AZGodotProjectManager", root, "dotnet", tool])
+	var args := PackedStringArray(["-c", 'cd "$1" && shift && exec "$@"', "AZGodotProjectManager", root, "dotnet", build_tool_path])
 	args.append_array(command)
 	return await run(tree, "/bin/sh", args, output)
