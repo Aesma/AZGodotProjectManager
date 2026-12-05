@@ -111,11 +111,11 @@ internal static class NativeBuilder
         }
         if (libraries.Count > 0)
         {
-            cmake.AppendLine($"set(AZREFLECT_SDK {ProjectPath(AppContext.BaseDirectory)} CACHE PATH \"AZGodotReflector installation on the build host\")");
+            cmake.AppendLine($"set(AZREFLECT_SDK {ProjectPath(AppContext.BaseDirectory)} CACHE PATH \"AZGodotHeaderTool installation on the build host\")");
         }
         if (libraries.SelectMany(l => l.Modules).Any(m => m.ReflectedHeaders.Count != 0))
         {
-            cmake.AppendLine("include(\"${AZREFLECT_SDK}/cmake/AZGodotReflector.cmake\")");
+            cmake.AppendLine("include(\"${AZREFLECT_SDK}/cmake/AZGodotHeaderTool.cmake\")");
         }
         foreach (var library in libraries)
         {

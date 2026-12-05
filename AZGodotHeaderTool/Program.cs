@@ -1,10 +1,10 @@
 using System.Text.RegularExpressions;
 
-namespace AZGodotReflector;
+namespace AZGodotHeaderTool;
 
 internal static class Program
 {
-    private const string Usage = "AZGodotReflector --header FILE --output FILE.cpp --entry NAME [--args FILE] [--plugin LIB] [--libclang LIB] [--depfile FILE]";
+    private const string Usage = "AZGodotHeaderTool --header FILE --output FILE.cpp --entry NAME [--args FILE] [--plugin LIB] [--libclang LIB] [--depfile FILE]";
     public static int Main(string[] args)
     {
         if (args is ["--help"] or ["-h"])
@@ -102,7 +102,7 @@ internal static class Program
                                      or EntryPointNotFoundException
                                      or System.ComponentModel.Win32Exception)
         {
-            Console.Error.WriteLine($"AZGodotReflector: {e.Message}");
+            Console.Error.WriteLine($"AZGodotHeaderTool: {e.Message}");
             return 1;
         }
     }

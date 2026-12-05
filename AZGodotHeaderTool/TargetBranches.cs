@@ -2,7 +2,7 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace AZGodotReflector;
+namespace AZGodotHeaderTool;
 
 // Clang's MSVC compatibility mode still defines __clang__. Let the actual target
 // preprocessor choose header branches, then parse those branches with libclang.

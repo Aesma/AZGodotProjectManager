@@ -1,8 +1,8 @@
 using System.Text;
 using System.Text.RegularExpressions;
-using static AZGodotReflector.Clang;
+using static AZGodotHeaderTool.Clang;
 
-namespace AZGodotReflector;
+namespace AZGodotHeaderTool;
 
 internal enum Kind
 {

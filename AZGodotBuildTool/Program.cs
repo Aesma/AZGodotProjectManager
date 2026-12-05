@@ -14,7 +14,7 @@ internal static class Program
         or absolute. Defaults: the current tool and <project>/.build/godot-cpp.
         Declare ordinary GDCLASS types in module headers under Source/<module> or
         addons/<addon>/Source/<module>. The default configuration is debug.
-        GD_CLASS/GD_STRUCT headers use AZGodotReflector. Set AZREFLECT_LIBCLANG to the host LLVM
+        GD_CLASS/GD_STRUCT headers use AZGodotHeaderTool. Set AZREFLECT_LIBCLANG to the host LLVM
         shared library if needed. ModuleRules.ReflectionProcessors accepts host processor paths.
         """;
 

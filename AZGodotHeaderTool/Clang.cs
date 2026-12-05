@@ -1,6 +1,6 @@
 using System.Runtime.InteropServices;
 
-namespace AZGodotReflector;
+namespace AZGodotHeaderTool;
 
 // The stable libclang C ABI. Detailed preprocessing cursors and declaration cursors
 // in the same translation unit use the same byte offsets, including on Windows.

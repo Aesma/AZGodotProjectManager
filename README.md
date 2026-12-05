@@ -87,7 +87,7 @@ The tool registers ordinary `GDCLASS` types declared in module headers at the sc
 
 ### Header reflection
 
-The NativeDemo gameplay module also uses the C# header generator. Install host LLVM/libclang or set `AZREFLECT_LIBCLANG` to its shared library before building the demo. Module headers with `GD_CLASS` or `GD_STRUCT` participate in reflection. Configure host processor libraries through `ModuleRules.ReflectionProcessors`. [Reflection setup, markers and examples](AZGodotReflector/README.md)
+The NativeDemo gameplay module also uses the C# header generator. Install host LLVM/libclang or set `AZREFLECT_LIBCLANG` to its shared library before building the demo. Module headers with `GD_CLASS` or `GD_STRUCT` participate in reflection. Configure host processor libraries through `ModuleRules.ReflectionProcessors`. [Reflection setup, markers and examples](AZGodotHeaderTool/README.md)
 
 ## Package the project manager for Windows
 

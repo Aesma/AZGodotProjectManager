@@ -7,7 +7,7 @@ if(NOT AZREFLECT_TOOL OR NOT AZREFLECT_GODOT_CPP)
 endif()
 set(GODOTCPP_API_VERSION 4.7 CACHE STRING "")
 add_subdirectory("${AZREFLECT_GODOT_CPP}" godot-cpp)
-include(../cmake/AZGodotReflector.cmake)
+include(../cmake/AZGodotHeaderTool.cmake)
 
 foreach(module IN ITEMS combat network)
     add_library(${module} MODULE "${module}.cpp")

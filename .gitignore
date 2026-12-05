@@ -11,8 +11,8 @@
 .DS_Store
 /AZGodotBuildTool/bin/
 /AZGodotBuildTool/obj/
-/AZGodotReflector/bin/
-/AZGodotReflector/obj/
+/AZGodotHeaderTool/bin/
+/AZGodotHeaderTool/obj/
 
 # NativeDemo rebuilds its game and addon alongside their generated descriptors.
 /examples/NativeDemo/Binaries/

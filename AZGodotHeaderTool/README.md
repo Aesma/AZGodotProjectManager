@@ -1,6 +1,6 @@
-# AZGodotReflector
+# AZGodotHeaderTool
 
-AZGodotReflector 是构建时运行的 .NET 10 工具。它从 Clang 的预处理记录取得标记及原始参数，从语法树取得声明、类型和成员函数签名。每个输入头文件生成一个 `reflection.cpp` 和一个 `reflection.json`。CMake 按目标与配置隔离产物，跟踪传递包含的头文件和已启用的处理器。
+AZGodotHeaderTool 是构建时运行的 .NET 10 工具。它从 Clang 的预处理记录取得标记及原始参数，从语法树取得声明、类型和成员函数签名。每个输入头文件生成一个 `reflection.cpp` 和一个 `reflection.json`。CMake 按目标与配置隔离产物，跟踪传递包含的头文件和已启用的处理器。
 
 ## 在游戏或 addon 中使用
 
@@ -63,7 +63,7 @@ public override void Configure()
 将 `AZREFLECT_SDK` 指向工具的构建或发布目录。在已有 GDExtension 目标上使用下列调用，`gameplay` 应已链接 `godot::cpp`。每个头文件使用独立的入口名。
 
 ```cmake
-include("${AZREFLECT_SDK}/cmake/AZGodotReflector.cmake")
+include("${AZREFLECT_SDK}/cmake/AZGodotHeaderTool.cmake")
 azreflect_generate(gameplay HEADER weapon.hpp ENTRY register_weapon
     INCLUDES "${COMBAT_INCLUDE}" PLUGIN_PATHS "${COMBAT_PROCESSOR}")
 ```

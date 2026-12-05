@@ -1,7 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 
-namespace AZGodotReflector;
+namespace AZGodotHeaderTool;
 
 internal sealed unsafe class Processors : IDisposable
 {
