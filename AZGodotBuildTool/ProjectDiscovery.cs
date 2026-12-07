@@ -35,8 +35,12 @@ internal sealed record NativeLibrary(string Name, string Destination, bool IsAdd
 
     public string Symbol => $"{Name}_init";
     public string Manifest => Path.Combine(Destination, Name + ".gdextension");
-    public string BinaryFolder(BuildTarget target) => target.Platform == DesktopPlatform.Windows && target.Architecture == "x86_64"
-        ? (IsAddon ? "bin" : "Win64") : (IsAddon ? "bin/" + target.Key : target.Key);
+    public string BinaryFolder(BuildTarget target)
+    {
+        string platform = target.Platform == DesktopPlatform.Windows && target.Architecture == "x86_64"
+            ? "Win64" : target.Key;
+        return IsAddon ? "Binaries/" + platform : platform;
+    }
     public string BinaryName(BuildTarget target) => Name + target.Suffix;
     public string RegistrationFile(GodotProject project) =>
         Path.Combine(project.BuildDirectory, "generated", Name, "register_types.cpp");

@@ -24,8 +24,10 @@ internal static class ExtensionManifest
     {
         foreach (var library in libraries)
         {
-            var folder = Path.Combine(library.Destination, library.BinaryFolder(target));
-            var binary = Path.Combine(folder, library.BinaryName(target));
+            string binaryFolder = library.BinaryFolder(target);
+            var folder = Path.Combine(library.Destination, binaryFolder);
+            string binaryName = library.BinaryName(target);
+            var binary = Path.Combine(folder, binaryName);
             Directory.CreateDirectory(folder);
             var runtime = new Dictionary<string, string>();
             foreach (string source in library.Modules
@@ -45,10 +47,11 @@ internal static class ExtensionManifest
             var lines = previous.Contains($"entry_symbol = \"{library.Symbol}\"") && previous.Contains(minimum)
                 ? previous.ToList() : EmptyDescriptor(library.Symbol, minimum);
             lines[0] = Signature;
-            SetMapping(lines, "[libraries]", target.Feature, LibraryValue(library, target));
+            SetMapping(lines, "[libraries]", target.Feature, LibraryValue(binaryFolder, binaryName));
             SetMapping(lines, "[dependencies]", target.Feature, runtime.Count == 0 ? null : JsonSerializer.Serialize(runtime));
-            RemoveUnusedDependencies(project, folder, previous, lines);
             NativeBuilder.WriteIfChanged(library.Manifest, string.Join(Environment.NewLine, lines) + Environment.NewLine);
+            string previousFolder = MappedBinaryFolder(library, target, previous) ?? binaryFolder;
+            RemoveUnusedFiles(project, library, previousFolder, target, previous, lines);
             Console.WriteLine($"Ready: {Path.GetRelativePath(project.Root, library.Manifest)}");
         }
     }
@@ -94,16 +97,14 @@ internal static class ExtensionManifest
         var previous = File.ReadAllLines(library.Manifest);
         var lines = previous.ToList();
         if (!IsGenerated(lines.FirstOrDefault()) || !lines.Contains($"entry_symbol = \"{entrySymbol}\"") ||
-            !lines.Contains($"{target.Feature} = {LibraryValue(library, target)}"))
+            MappedBinaryFolder(library, target, lines) is not string binaryFolder)
         {
             return;
         }
         lines[0] = Signature;
-        var folder = Path.Combine(library.Destination, library.BinaryFolder(target));
-        File.Delete(Path.Combine(folder, library.BinaryName(target)));
         SetMapping(lines, "[libraries]", target.Feature, null);
         SetMapping(lines, "[dependencies]", target.Feature, null);
-        RemoveUnusedDependencies(project, folder, previous, lines);
+        RemoveUnusedFiles(project, library, binaryFolder, target, previous, lines);
         var minimum = lines.FirstOrDefault(line => line.StartsWith("compatibility_minimum = ", StringComparison.Ordinal));
         if (minimum is not null && lines.SequenceEqual(EmptyDescriptor(entrySymbol, minimum)))
         {
@@ -115,8 +116,26 @@ internal static class ExtensionManifest
         }
     }
 
-    private static string LibraryValue(NativeLibrary library, BuildTarget target) =>
-        $"\"./{library.BinaryFolder(target)}/{library.BinaryName(target)}\"";
+    private static string LibraryValue(string folder, string binaryName) => $"\"./{folder}/{binaryName}\"";
+
+    private static string? MappedBinaryFolder(NativeLibrary library, BuildTarget target, IReadOnlyList<string> lines)
+    {
+        string binaryName = library.BinaryName(target);
+        bool HasMapping(string folder) => lines.Contains($"{target.Feature} = {LibraryValue(folder, binaryName)}");
+
+        string current = library.BinaryFolder(target);
+        if (HasMapping(current))
+        {
+            return current;
+        }
+        if (!library.IsAddon)
+        {
+            return null;
+        }
+        string legacy = target.Platform == DesktopPlatform.Windows && target.Architecture == "x86_64"
+            ? "bin" : "bin/" + target.Key;
+        return HasMapping(legacy) ? legacy : null;
+    }
 
     private static List<string> EmptyDescriptor(string entrySymbol, string minimum) =>
         [Signature, "[configuration]", $"entry_symbol = \"{entrySymbol}\"",
@@ -171,29 +190,54 @@ internal static class ExtensionManifest
         }
     }
 
-    private static IEnumerable<string> DependencyFiles(IEnumerable<string> lines)
+    private static IEnumerable<string> MappedFiles(IEnumerable<string> lines, string manifestFolder, string? libraryMapping = null)
     {
-        foreach (var line in lines.SkipWhile(l => l != "[dependencies]").Skip(1).TakeWhile(l => !l.StartsWith('[')))
+        string section = "";
+        foreach (string line in lines)
         {
-            int dict = line.IndexOf(" = {", StringComparison.Ordinal);
-            if (dict < 0 || !line.EndsWith('}'))
+            if (line.StartsWith('['))
+            {
+                section = line;
+                continue;
+            }
+            int equals = line.IndexOf(" = ", StringComparison.Ordinal);
+            if (equals < 0 || (section == "[libraries]" && libraryMapping is not null && line != libraryMapping))
             {
                 continue;
             }
-            var values = JsonSerializer.Deserialize<Dictionary<string, string>>(line[(dict + 3)..])!;
-            foreach (string file in values.Keys)
+            string value = line[(equals + 3)..];
+            if (section == "[libraries]" && value.StartsWith("\"./", StringComparison.Ordinal) && value.EndsWith('"'))
             {
-                yield return file;
+                yield return manifestFolder + value[3..^1];
+            }
+            else if (section == "[libraries]" && value.StartsWith("\"res://", StringComparison.Ordinal) && value.EndsWith('"'))
+            {
+                yield return value[1..^1];
+            }
+            else if (section == "[dependencies]" && value.StartsWith('{') && value.EndsWith('}'))
+            {
+                foreach (string file in JsonSerializer.Deserialize<Dictionary<string, string>>(value)!.Keys)
+                {
+                    yield return file;
+                }
             }
         }
     }
 
-    private static void RemoveUnusedDependencies(GodotProject project, string folder,
+    private static void RemoveUnusedFiles(GodotProject project, NativeLibrary library, string binaryFolder, BuildTarget target,
         IEnumerable<string> previous, IEnumerable<string> remaining)
     {
-        string prefix = "res://" + Path.GetRelativePath(project.Root, folder).Replace('\\', '/') + "/";
-        foreach (string file in DependencyFiles(previous).Except(DependencyFiles(remaining),
-                     OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal))
+        string folder = Path.Combine(library.Destination, binaryFolder);
+        if (!Directory.Exists(folder))
+        {
+            return;
+        }
+        string manifestFolder = "res://" + Path.GetRelativePath(project.Root, library.Destination).Replace('\\', '/') + "/";
+        string prefix = manifestFolder + binaryFolder + "/";
+        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        string mapping = $"{target.Feature} = {LibraryValue(binaryFolder, library.BinaryName(target))}";
+        var candidates = MappedFiles(previous, manifestFolder, mapping);
+        foreach (string file in candidates.Except(MappedFiles(remaining, manifestFolder), comparer))
         {
             string name = Path.GetFileName(file);
             if (file == prefix + name)
