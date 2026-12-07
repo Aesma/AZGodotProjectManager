@@ -30,16 +30,16 @@ internal sealed record NativeLibrary(string Name, string Destination, bool IsAdd
     public static NativeLibrary FromDirectory(string directory, bool addon)
     {
         string name = Path.GetFileName(directory);
-        return new(name, addon ? directory : Path.Combine(directory, "Binaries"), addon, []);
+        return new(name, directory, addon, []);
     }
 
     public string Symbol => $"{Name}_init";
     public string Manifest => Path.Combine(Destination, Name + ".gdextension");
-    public string BinaryFolder(BuildTarget target)
+    public static string BinaryFolder(BuildTarget target)
     {
         string platform = target.Platform == DesktopPlatform.Windows && target.Architecture == "x86_64"
             ? "Win64" : target.Key;
-        return IsAddon ? "Binaries/" + platform : platform;
+        return "Binaries/" + platform;
     }
     public string BinaryName(BuildTarget target) => Name + target.Suffix;
     public string RegistrationFile(GodotProject project) =>
@@ -168,7 +168,7 @@ internal static class ProjectDiscovery
 
         var invalidNames = result
             .Where(library => !Regex.IsMatch(library.Name, @"\A[A-Za-z][A-Za-z0-9_]*\z"))
-            .Select(library => $"  '{library.Name}' ({(library.IsAddon ? library.Destination : project.Root)})")
+            .Select(library => $"  '{library.Name}' ({library.Destination})")
             .ToArray();
         if (invalidNames.Length > 0)
         {

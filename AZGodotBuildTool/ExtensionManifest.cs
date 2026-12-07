@@ -12,19 +12,86 @@ internal static class ExtensionManifest
     {
         foreach (var library in libraries)
         {
-            if (File.Exists(library.Manifest) && !IsGenerated(File.ReadLines(library.Manifest).FirstOrDefault()))
+            CheckDescriptorOwnership(library.Manifest);
+            if (!library.IsAddon)
             {
-                throw new InvalidOperationException(
-                    $"Existing descriptor is not owned by AZGodotBuildTool: {library.Manifest}");
+                CheckDescriptorOwnership(LegacyProjectManifest(library));
             }
         }
+    }
+
+    private static void CheckDescriptorOwnership(string path)
+    {
+        if (File.Exists(path) && !IsGenerated(File.ReadLines(path).FirstOrDefault()))
+        {
+            throw new InvalidOperationException($"Existing descriptor is not owned by AZGodotBuildTool: {path}");
+        }
+    }
+
+    private static string LegacyProjectManifest(NativeLibrary library) =>
+        Path.Combine(library.Destination, "Binaries", library.Name + ".gdextension");
+
+    private static void MigrateProjectManifest(NativeLibrary library)
+    {
+        string legacy = LegacyProjectManifest(library);
+        string manifest = library.Manifest;
+        string oldUid = legacy + ".uid";
+        string newUid = manifest + ".uid";
+        bool hasLegacy = File.Exists(legacy);
+        if (!hasLegacy && (File.Exists(manifest) || !File.Exists(oldUid)))
+        {
+            return;
+        }
+
+        string[] lines = [];
+        if (hasLegacy)
+        {
+            CheckDescriptorOwnership(legacy);
+            lines = File.ReadAllLines(legacy);
+            bool inLibraries = false;
+            for (int i = 0; i < lines.Length; i++)
+            {
+                if (lines[i].StartsWith('['))
+                {
+                    inLibraries = lines[i] == "[libraries]";
+                }
+                else if (inLibraries)
+                {
+                    lines[i] = lines[i].Replace(" = \"./", " = \"./Binaries/", StringComparison.Ordinal);
+                }
+            }
+            // An interrupted migration can leave both copies. Only finish it if they agree.
+            if (File.Exists(manifest) && !File.ReadAllLines(manifest).SequenceEqual(lines))
+            {
+                throw new InvalidOperationException($"Conflicting project descriptors: '{manifest}' and '{legacy}'.");
+            }
+        }
+
+        // A clean of the last legacy target can leave only its Godot UID for the next build.
+        if (File.Exists(oldUid))
+        {
+            if (!File.Exists(newUid))
+            {
+                File.Copy(oldUid, newUid);
+            }
+            else if (File.ReadAllText(oldUid).Trim() != File.ReadAllText(newUid).Trim())
+            {
+                throw new InvalidOperationException($"Conflicting project descriptor UIDs: '{newUid}' and '{oldUid}'.");
+            }
+        }
+        if (hasLegacy)
+        {
+            NativeBuilder.WriteIfChanged(manifest, string.Join(Environment.NewLine, lines) + Environment.NewLine);
+        }
+        File.Delete(oldUid);
+        File.Delete(legacy);
     }
 
     public static void Deploy(GodotProject project, List<NativeLibrary> libraries, BuildTarget target)
     {
         foreach (var library in libraries)
         {
-            string binaryFolder = library.BinaryFolder(target);
+            string binaryFolder = NativeLibrary.BinaryFolder(target);
             var folder = Path.Combine(library.Destination, binaryFolder);
             string binaryName = library.BinaryName(target);
             var binary = Path.Combine(folder, binaryName);
@@ -41,6 +108,10 @@ internal static class ExtensionManifest
             }
             InstallBinary(NativeBuilder.StagedBinary(project, library, target), binary);
 
+            if (!library.IsAddon)
+            {
+                MigrateProjectManifest(library);
+            }
             string[] previous = File.Exists(library.Manifest) ? File.ReadAllLines(library.Manifest) : [];
             string minimum = $"compatibility_minimum = \"{project.ApiVersion}\"";
             // All mappings in a descriptor share one API minimum. Repopulate them as each target is rebuilt.
@@ -50,8 +121,8 @@ internal static class ExtensionManifest
             SetMapping(lines, "[libraries]", target.Feature, LibraryValue(binaryFolder, binaryName));
             SetMapping(lines, "[dependencies]", target.Feature, runtime.Count == 0 ? null : JsonSerializer.Serialize(runtime));
             NativeBuilder.WriteIfChanged(library.Manifest, string.Join(Environment.NewLine, lines) + Environment.NewLine);
-            string previousFolder = MappedBinaryFolder(library, target, previous) ?? binaryFolder;
-            RemoveUnusedFiles(project, library, previousFolder, target, previous, lines);
+            string previousFolder = MappedBinaryFolder(library, target, previous, binaryFolder) ?? binaryFolder;
+            RemoveUnusedFiles(project, library.Manifest, previousFolder, LibraryMapping(library, target, previousFolder), previous, lines);
             Console.WriteLine($"Ready: {Path.GetRelativePath(project.Root, library.Manifest)}");
         }
     }
@@ -82,7 +153,7 @@ internal static class ExtensionManifest
                 {
                     continue;
                 }
-                CleanMapping(project, new(name, Path.Combine(project.Root, "Binaries"), false, []), variant, entrySymbol);
+                CleanMapping(project, new(name, project.Root, false, []), variant, entrySymbol);
                 CleanMapping(project, new(name, Path.Combine(project.Root, "addons", name), true, []), variant, entrySymbol);
             }
         }
@@ -90,41 +161,55 @@ internal static class ExtensionManifest
 
     private static void CleanMapping(GodotProject project, NativeLibrary library, BuildTarget target, string entrySymbol)
     {
-        if (!File.Exists(library.Manifest))
+        string manifest = library.Manifest;
+        string currentFolder = NativeLibrary.BinaryFolder(target);
+        if (!library.IsAddon && File.Exists(LegacyProjectManifest(library)))
+        {
+            if (File.Exists(manifest))
+            {
+                MigrateProjectManifest(library);
+            }
+            else
+            {
+                // Clean an old descriptor in place so other targets keep their paths and UID.
+                manifest = LegacyProjectManifest(library);
+                currentFolder = Path.GetFileName(currentFolder);
+            }
+        }
+        if (!File.Exists(manifest))
         {
             return;
         }
-        var previous = File.ReadAllLines(library.Manifest);
+        var previous = File.ReadAllLines(manifest);
         var lines = previous.ToList();
         if (!IsGenerated(lines.FirstOrDefault()) || !lines.Contains($"entry_symbol = \"{entrySymbol}\"") ||
-            MappedBinaryFolder(library, target, lines) is not string binaryFolder)
+            MappedBinaryFolder(library, target, lines, currentFolder) is not string binaryFolder)
         {
             return;
         }
         lines[0] = Signature;
         SetMapping(lines, "[libraries]", target.Feature, null);
         SetMapping(lines, "[dependencies]", target.Feature, null);
-        RemoveUnusedFiles(project, library, binaryFolder, target, previous, lines);
+        RemoveUnusedFiles(project, manifest, binaryFolder, LibraryMapping(library, target, binaryFolder), previous, lines);
         var minimum = lines.FirstOrDefault(line => line.StartsWith("compatibility_minimum = ", StringComparison.Ordinal));
         if (minimum is not null && lines.SequenceEqual(EmptyDescriptor(entrySymbol, minimum)))
         {
-            File.Delete(library.Manifest);
+            File.Delete(manifest);
         }
         else
         {
-            NativeBuilder.WriteIfChanged(library.Manifest, string.Join(Environment.NewLine, lines) + Environment.NewLine);
+            NativeBuilder.WriteIfChanged(manifest, string.Join(Environment.NewLine, lines) + Environment.NewLine);
         }
     }
 
     private static string LibraryValue(string folder, string binaryName) => $"\"./{folder}/{binaryName}\"";
 
-    private static string? MappedBinaryFolder(NativeLibrary library, BuildTarget target, IReadOnlyList<string> lines)
-    {
-        string binaryName = library.BinaryName(target);
-        bool HasMapping(string folder) => lines.Contains($"{target.Feature} = {LibraryValue(folder, binaryName)}");
+    private static string LibraryMapping(NativeLibrary library, BuildTarget target, string folder) =>
+        $"{target.Feature} = {LibraryValue(folder, library.BinaryName(target))}";
 
-        string current = library.BinaryFolder(target);
-        if (HasMapping(current))
+    private static string? MappedBinaryFolder(NativeLibrary library, BuildTarget target, IReadOnlyList<string> lines, string current)
+    {
+        if (lines.Contains(LibraryMapping(library, target, current)))
         {
             return current;
         }
@@ -134,7 +219,7 @@ internal static class ExtensionManifest
         }
         string legacy = target.Platform == DesktopPlatform.Windows && target.Architecture == "x86_64"
             ? "bin" : "bin/" + target.Key;
-        return HasMapping(legacy) ? legacy : null;
+        return lines.Contains(LibraryMapping(library, target, legacy)) ? legacy : null;
     }
 
     private static List<string> EmptyDescriptor(string entrySymbol, string minimum) =>
@@ -224,18 +309,19 @@ internal static class ExtensionManifest
         }
     }
 
-    private static void RemoveUnusedFiles(GodotProject project, NativeLibrary library, string binaryFolder, BuildTarget target,
+    private static void RemoveUnusedFiles(GodotProject project, string manifest, string binaryFolder, string mapping,
         IEnumerable<string> previous, IEnumerable<string> remaining)
     {
-        string folder = Path.Combine(library.Destination, binaryFolder);
+        string directory = Path.GetDirectoryName(manifest)!;
+        string folder = Path.Combine(directory, binaryFolder);
         if (!Directory.Exists(folder))
         {
             return;
         }
-        string manifestFolder = "res://" + Path.GetRelativePath(project.Root, library.Destination).Replace('\\', '/') + "/";
+        string relative = Path.GetRelativePath(project.Root, directory).Replace('\\', '/');
+        string manifestFolder = relative == "." ? "res://" : "res://" + relative + "/";
         string prefix = manifestFolder + binaryFolder + "/";
         var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
-        string mapping = $"{target.Feature} = {LibraryValue(binaryFolder, library.BinaryName(target))}";
         var candidates = MappedFiles(previous, manifestFolder, mapping);
         foreach (string file in candidates.Except(MappedFiles(remaining, manifestFolder), comparer))
         {
