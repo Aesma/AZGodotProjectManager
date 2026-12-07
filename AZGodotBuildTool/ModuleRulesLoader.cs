@@ -76,8 +76,8 @@ internal static class ModuleRulesLoader
 
     private static Assembly Compile(GodotProject project, NativeLibrary library, NativeModule[] modules)
     {
-        var folder = Path.Combine(project.BuildDirectory, "rules", BuildTarget.HostPlatform.ToString(), library.Target);
-        string name = library.Target + ".Rules";
+        var folder = Path.Combine(project.BuildDirectory, "rules", BuildTarget.HostPlatform.ToString(), library.Name);
+        string name = library.Name + ".Rules";
         string path = Path.Combine(folder, name + ".csproj");
         var definition = new XElement("Project", new XAttribute("Sdk", "Microsoft.NET.Sdk"),
             new XElement("PropertyGroup", new XElement("TargetFramework", "net10.0"),

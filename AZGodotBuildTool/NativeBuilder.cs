@@ -10,7 +10,7 @@ internal static class NativeBuilder
         target.ConfigPath(Path.Combine(project.BuildDirectory, "stage", project.ApiVersion));
 
     public static string StagedBinary(GodotProject project, NativeLibrary library, BuildTarget target) =>
-        Path.Combine(StageDirectory(project, target), library.Target, library.BinaryName(target));
+        Path.Combine(StageDirectory(project, target), library.Name, library.BinaryName(target));
 
     public static void Build(GodotProject project, List<NativeLibrary> libraries, string godotCppSourceDir, BuildTarget target)
     {
@@ -119,7 +119,7 @@ internal static class NativeBuilder
         }
         foreach (var library in libraries)
         {
-            var id = library.Target;
+            var id = library.Name;
             cmake.AppendLine($"add_library({id} SHARED");
             cmake.AppendLine($"    {ProjectPath(library.RegistrationFile(project))}");
             foreach (var module in library.Modules)

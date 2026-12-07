@@ -22,7 +22,7 @@ internal sealed record GodotProject(string Root, string? BuildToolPath, string G
     public string BuildDirectory => Path.Combine(Root, ".build");
 }
 
-internal sealed record NativeLibrary(string Name, string Target, string Destination, bool IsAddon,
+internal sealed record NativeLibrary(string Name, string Destination, bool IsAddon,
     List<NativeModule> Modules)
 {
     public IEnumerable<string> Headers => Modules.SelectMany(module => module.Headers);
@@ -30,21 +30,16 @@ internal sealed record NativeLibrary(string Name, string Target, string Destinat
     public static NativeLibrary FromDirectory(string directory, bool addon)
     {
         string name = Path.GetFileName(directory);
-        string target = Regex.Replace(name, "[^A-Za-z0-9_]", "_");
-        if (char.IsAsciiDigit(target[0]))
-        {
-            target = "_" + target;
-        }
-        return new(name, target, addon ? directory : Path.Combine(directory, "Binaries"), addon, []);
+        return new(name, addon ? directory : Path.Combine(directory, "Binaries"), addon, []);
     }
 
-    public string Symbol => $"{Target}_init";
+    public string Symbol => $"{Name}_init";
     public string Manifest => Path.Combine(Destination, Name + ".gdextension");
     public string BinaryFolder(BuildTarget target) => target.Platform == DesktopPlatform.Windows && target.Architecture == "x86_64"
         ? (IsAddon ? "bin" : "Win64") : (IsAddon ? "bin/" + target.Key : target.Key);
     public string BinaryName(BuildTarget target) => Name + target.Suffix;
     public string RegistrationFile(GodotProject project) =>
-        Path.Combine(project.BuildDirectory, "generated", Target, "register_types.cpp");
+        Path.Combine(project.BuildDirectory, "generated", Name, "register_types.cpp");
 }
 
 internal static class ProjectDiscovery
@@ -165,6 +160,17 @@ internal static class ProjectDiscovery
             {
                 Discover(addon, true, result);
             }
+        }
+
+        var invalidNames = result
+            .Where(library => !Regex.IsMatch(library.Name, @"\A[A-Za-z][A-Za-z0-9_]*\z"))
+            .Select(library => $"  '{library.Name}' ({(library.IsAddon ? library.Destination : project.Root)})")
+            .ToArray();
+        if (invalidNames.Length > 0)
+        {
+            throw new InvalidOperationException(
+                "Native library names must start with an ASCII letter and contain only ASCII letters, digits, or underscores."
+                + Environment.NewLine + string.Join(Environment.NewLine, invalidNames));
         }
         return result;
     }

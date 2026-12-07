@@ -104,7 +104,7 @@ internal static class VisualStudioProjectGenerator
                 Configs.Select(c => new XElement(Ms + "ProjectConfiguration", new XAttribute("Include", c + "|x64"),
                     Property("Configuration", c), Property("Platform", "x64")))),
             new XElement(Ms + "PropertyGroup", new XAttribute("Label", "Globals"),
-                Property("ProjectGuid", Id(library.Target)), Property("Keyword", "MakeFileProj"),
+                Property("ProjectGuid", Id(library.Name)), Property("Keyword", "MakeFileProj"),
                 Property("DisableFastUpToDateCheck", "true")),
             Import("Microsoft.Cpp.Default.props"));
         foreach (var config in Configs)
@@ -113,7 +113,7 @@ internal static class VisualStudioProjectGenerator
                 Property("ConfigurationType", "Makefile"));
             if (models.TryGetValue(config, out var model))
             {
-                string indexFile = Path.Combine(model.Build, $"{library.Target}-{config}.index");
+                string indexFile = Path.Combine(model.Build, $"{library.Name}-{config}.index");
                 string[] index = File.ReadAllLines(indexFile);
                 if (index.Length != 4)
                 {
@@ -202,7 +202,7 @@ internal static class VisualStudioProjectGenerator
         }
         foreach (var library in projects)
         {
-            text.AppendLine($"Project(\"{CppProjectType}\") = \"{library.Name}\", \".build\\ide\\{ProjectFileName(library)}\", \"{Id(library.Target)}\"");
+            text.AppendLine($"Project(\"{CppProjectType}\") = \"{library.Name}\", \".build\\ide\\{ProjectFileName(library)}\", \"{Id(library.Name)}\"");
             text.AppendLine("EndProject");
         }
         text.AppendLine("Global");
@@ -217,7 +217,7 @@ internal static class VisualStudioProjectGenerator
         {
             foreach (var c in Configs)
             {
-                var key = $"{Id(library.Target)}.{c}|x64";
+                var key = $"{Id(library.Name)}.{c}|x64";
                 text.AppendLine($"\t\t{key}.ActiveCfg = {c}|x64");
                 // Each project has its own index settings, but the solution dispatches once.
                 if (library == projects[0])
@@ -232,7 +232,7 @@ internal static class VisualStudioProjectGenerator
             text.AppendLine("\tGlobalSection(NestedProjects) = preSolution");
             foreach (var addon in addons)
             {
-                text.AppendLine($"\t\t{Id(addon.Target)} = {addonFolderId}");
+                text.AppendLine($"\t\t{Id(addon.Name)} = {addonFolderId}");
             }
             text.AppendLine("\tEndGlobalSection");
         }

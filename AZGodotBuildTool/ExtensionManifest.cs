@@ -43,7 +43,7 @@ internal static class ExtensionManifest
             string minimum = $"compatibility_minimum = \"{project.ApiVersion}\"";
             // All mappings in a descriptor share one API minimum. Repopulate them as each target is rebuilt.
             var lines = previous.Contains($"entry_symbol = \"{library.Symbol}\"") && previous.Contains(minimum)
-                ? previous.ToList() : EmptyDescriptor(library, minimum);
+                ? previous.ToList() : EmptyDescriptor(library.Symbol, minimum);
             lines[0] = Signature;
             SetMapping(lines, "[libraries]", target.Feature, LibraryValue(library, target));
             SetMapping(lines, "[dependencies]", target.Feature, runtime.Count == 0 ? null : JsonSerializer.Serialize(runtime));
@@ -70,21 +70,22 @@ internal static class ExtensionManifest
         string suffix = variant.Suffix;
         foreach (string targetDir in stages.Where(Directory.Exists).SelectMany(Directory.EnumerateDirectories))
         {
+            // Older builds used the staged target name for the entry symbol even when the library name differed.
+            string entrySymbol = Path.GetFileName(targetDir) + "_init";
             foreach (string output in Directory.EnumerateFiles(targetDir, "*" + suffix))
             {
-                var target = Path.GetFileName(targetDir);
                 string name = Path.GetFileName(output)[..^suffix.Length];
                 if (name.Length == 0 || name is "." or "..")
                 {
                     continue;
                 }
-                CleanMapping(project, new(name, target, Path.Combine(project.Root, "Binaries"), false, []), variant);
-                CleanMapping(project, new(name, target, Path.Combine(project.Root, "addons", name), true, []), variant);
+                CleanMapping(project, new(name, Path.Combine(project.Root, "Binaries"), false, []), variant, entrySymbol);
+                CleanMapping(project, new(name, Path.Combine(project.Root, "addons", name), true, []), variant, entrySymbol);
             }
         }
     }
 
-    private static void CleanMapping(GodotProject project, NativeLibrary library, BuildTarget target)
+    private static void CleanMapping(GodotProject project, NativeLibrary library, BuildTarget target, string entrySymbol)
     {
         if (!File.Exists(library.Manifest))
         {
@@ -92,7 +93,7 @@ internal static class ExtensionManifest
         }
         var previous = File.ReadAllLines(library.Manifest);
         var lines = previous.ToList();
-        if (!IsGenerated(lines.FirstOrDefault()) || !lines.Contains($"entry_symbol = \"{library.Symbol}\"") ||
+        if (!IsGenerated(lines.FirstOrDefault()) || !lines.Contains($"entry_symbol = \"{entrySymbol}\"") ||
             !lines.Contains($"{target.Feature} = {LibraryValue(library, target)}"))
         {
             return;
@@ -104,7 +105,7 @@ internal static class ExtensionManifest
         SetMapping(lines, "[dependencies]", target.Feature, null);
         RemoveUnusedDependencies(project, folder, previous, lines);
         var minimum = lines.FirstOrDefault(line => line.StartsWith("compatibility_minimum = ", StringComparison.Ordinal));
-        if (minimum is not null && lines.SequenceEqual(EmptyDescriptor(library, minimum)))
+        if (minimum is not null && lines.SequenceEqual(EmptyDescriptor(entrySymbol, minimum)))
         {
             File.Delete(library.Manifest);
         }
@@ -117,8 +118,8 @@ internal static class ExtensionManifest
     private static string LibraryValue(NativeLibrary library, BuildTarget target) =>
         $"\"./{library.BinaryFolder(target)}/{library.BinaryName(target)}\"";
 
-    private static List<string> EmptyDescriptor(NativeLibrary library, string minimum) =>
-        [Signature, "[configuration]", $"entry_symbol = \"{library.Symbol}\"",
+    private static List<string> EmptyDescriptor(string entrySymbol, string minimum) =>
+        [Signature, "[configuration]", $"entry_symbol = \"{entrySymbol}\"",
          minimum, "", "[libraries]"];
 
     private static void SetMapping(List<string> lines, string section, string key, string? value)
