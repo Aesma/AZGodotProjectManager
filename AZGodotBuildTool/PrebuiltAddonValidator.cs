@@ -38,9 +38,7 @@ internal static class PrebuiltAddonValidator
                 continue;
             }
             var relative = Path.GetRelativePath(addons.FullName, manifest).Replace('\\', '/');
-            string addon = relative.Contains('/')
-                ? relative[..relative.IndexOf('/')]
-                : Path.GetFileNameWithoutExtension(relative);
+            string addon = relative[..relative.IndexOf('/')];
             string context = $"addon '{addon}' ({target.Feature}, res://addons/{relative})";
             string? library = SelectLibrary(project.Root, manifest, features);
             if (library is null)
