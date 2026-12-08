@@ -155,7 +155,7 @@ internal static class PrebuiltAddonValidator
             return null;
         }
         var candidates = Directory.EnumerateFiles(folder)
-            .Where(file => Path.GetFileName(file).StartsWith(stem, StringComparison.Ordinal))
+            .Where(file => Path.GetFileName(file).StartsWith(stem, StringComparison.OrdinalIgnoreCase))
             .Select(file => KeyValuePair.Create(Path.GetFileNameWithoutExtension(Path.GetFileName(file)[stem.Length..]), file));
         return BestMatch(candidates, features, StringSplitOptions.RemoveEmptyEntries);
     }
