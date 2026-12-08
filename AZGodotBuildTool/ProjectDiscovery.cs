@@ -158,25 +158,46 @@ internal static class ProjectDiscovery
         var result = new List<NativeLibrary>();
         Discover(project.Root, false, result);
         var addons = Path.Combine(project.Root, "addons");
-        if (Directory.Exists(addons))
+        string[] addonDirectories = Directory.Exists(addons)
+            ? Directory.GetDirectories(addons).Order(StringComparer.Ordinal).ToArray()
+            : [];
+        foreach (string addon in addonDirectories)
         {
-            foreach (string addon in Directory.GetDirectories(addons).Order(StringComparer.Ordinal))
-            {
-                Discover(addon, true, result);
-            }
+            Discover(addon, true, result);
         }
 
+        var errors = new List<string>();
         var invalidNames = result
             .Where(library => !Regex.IsMatch(library.Name, @"\A[A-Za-z][A-Za-z0-9_]*\z"))
             .Select(library => $"  '{library.Name}' ({library.Destination})")
             .ToArray();
         if (invalidNames.Length > 0)
         {
-            throw new InvalidOperationException(
-                "Native library names must start with an ASCII letter and contain only ASCII letters, digits, or underscores."
+            errors.Add("Native library names must start with an ASCII letter and contain only ASCII letters, digits, or underscores."
                 + Environment.NewLine + string.Join(Environment.NewLine, invalidNames));
         }
+        errors.AddRange(DuplicateNameErrors("addon", addonDirectories));
+        foreach (var library in result)
+        {
+            errors.AddRange(DuplicateNameErrors("module", library.Modules.Select(module => module.Root)));
+        }
+        if (errors.Count > 0)
+        {
+            throw new InvalidOperationException(string.Join(Environment.NewLine, errors));
+        }
         return result;
+    }
+
+    private static IEnumerable<string> DuplicateNameErrors(string kind, IEnumerable<string> directories)
+    {
+        foreach (var group in directories.GroupBy(Path.GetFileName, StringComparer.OrdinalIgnoreCase))
+        {
+            if (group.Count() > 1)
+            {
+                yield return $"Duplicate {kind} name '{group.Key}' (case-insensitive):{Environment.NewLine}  "
+                    + string.Join(Environment.NewLine + "  ", group);
+            }
+        }
     }
 
     private static void Discover(string directory, bool addon, List<NativeLibrary> libraries)
