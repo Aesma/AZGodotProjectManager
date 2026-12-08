@@ -62,8 +62,6 @@ internal static class PrebuiltAddonValidator
         static bool IsIgnoredDirectory(DirectoryInfo directory) =>
             File.Exists(Path.Combine(directory.FullName, ".gdignore")) ||
             File.Exists(Path.Combine(directory.FullName, "project.godot"));
-        static bool IsHidden(FileSystemInfo entry) =>
-            entry.Name.StartsWith('.') || entry.Attributes.HasFlag(FileAttributes.Hidden);
 
         if (IsIgnoredDirectory(addons))
         {
@@ -71,13 +69,13 @@ internal static class PrebuiltAddonValidator
         }
         foreach (var addon in addons.EnumerateDirectories())
         {
-            if (IsHidden(addon) || IsIgnoredDirectory(addon))
+            if (IsIgnoredDirectory(addon))
             {
                 continue;
             }
             foreach (var file in addon.EnumerateFiles())
             {
-                if (file.Extension.Equals(".gdextension", StringComparison.OrdinalIgnoreCase) && !IsHidden(file))
+                if (file.Extension.Equals(".gdextension", StringComparison.OrdinalIgnoreCase))
                 {
                     yield return file.FullName;
                 }
