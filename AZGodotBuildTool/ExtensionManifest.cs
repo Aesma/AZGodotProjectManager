@@ -13,10 +13,6 @@ internal static class ExtensionManifest
         foreach (var library in libraries)
         {
             CheckDescriptorOwnership(library.Manifest);
-            if (!library.IsAddon)
-            {
-                CheckDescriptorOwnership(LegacyProjectManifest(library));
-            }
         }
     }
 
@@ -26,65 +22,6 @@ internal static class ExtensionManifest
         {
             throw new InvalidOperationException($"Existing descriptor is not owned by AZGodotBuildTool: {path}");
         }
-    }
-
-    private static string LegacyProjectManifest(NativeLibrary library) =>
-        Path.Combine(library.Destination, "Binaries", library.Name + ".gdextension");
-
-    private static void MigrateProjectManifest(NativeLibrary library)
-    {
-        string legacy = LegacyProjectManifest(library);
-        string manifest = library.Manifest;
-        string oldUid = legacy + ".uid";
-        string newUid = manifest + ".uid";
-        bool hasLegacy = File.Exists(legacy);
-        if (!hasLegacy && (File.Exists(manifest) || !File.Exists(oldUid)))
-        {
-            return;
-        }
-
-        string[] lines = [];
-        if (hasLegacy)
-        {
-            CheckDescriptorOwnership(legacy);
-            lines = File.ReadAllLines(legacy);
-            bool inLibraries = false;
-            for (int i = 0; i < lines.Length; i++)
-            {
-                if (lines[i].StartsWith('['))
-                {
-                    inLibraries = lines[i] == "[libraries]";
-                }
-                else if (inLibraries)
-                {
-                    lines[i] = lines[i].Replace(" = \"./", " = \"./Binaries/", StringComparison.Ordinal);
-                }
-            }
-            // An interrupted migration can leave both copies. Only finish it if they agree.
-            if (File.Exists(manifest) && !File.ReadAllLines(manifest).SequenceEqual(lines))
-            {
-                throw new InvalidOperationException($"Conflicting project descriptors: '{manifest}' and '{legacy}'.");
-            }
-        }
-
-        // A clean of the last legacy target can leave only its Godot UID for the next build.
-        if (File.Exists(oldUid))
-        {
-            if (!File.Exists(newUid))
-            {
-                File.Copy(oldUid, newUid);
-            }
-            else if (File.ReadAllText(oldUid).Trim() != File.ReadAllText(newUid).Trim())
-            {
-                throw new InvalidOperationException($"Conflicting project descriptor UIDs: '{newUid}' and '{oldUid}'.");
-            }
-        }
-        if (hasLegacy)
-        {
-            NativeBuilder.WriteIfChanged(manifest, string.Join(Environment.NewLine, lines) + Environment.NewLine);
-        }
-        File.Delete(oldUid);
-        File.Delete(legacy);
     }
 
     public static void Deploy(GodotProject project, List<NativeLibrary> libraries, BuildTarget target)
@@ -108,10 +45,6 @@ internal static class ExtensionManifest
             }
             InstallBinary(NativeBuilder.StagedBinary(project, library, target), binary);
 
-            if (!library.IsAddon)
-            {
-                MigrateProjectManifest(library);
-            }
             string[] previous = File.Exists(library.Manifest) ? File.ReadAllLines(library.Manifest) : [];
             string minimum = $"compatibility_minimum = \"{project.ApiVersion}\"";
             // All mappings in a descriptor share one API minimum. Repopulate them as each target is rebuilt.
@@ -163,19 +96,6 @@ internal static class ExtensionManifest
     {
         string manifest = library.Manifest;
         string currentFolder = NativeLibrary.BinaryFolder(target);
-        if (!library.IsAddon && File.Exists(LegacyProjectManifest(library)))
-        {
-            if (File.Exists(manifest))
-            {
-                MigrateProjectManifest(library);
-            }
-            else
-            {
-                // Clean an old descriptor in place so other targets keep their paths and UID.
-                manifest = LegacyProjectManifest(library);
-                currentFolder = Path.GetFileName(currentFolder);
-            }
-        }
         if (!File.Exists(manifest))
         {
             return;
