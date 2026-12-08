@@ -31,7 +31,7 @@ internal static class PrebuiltAddonValidator
         }
 
         int count = 0;
-        foreach (var manifest in FindManifests(addons, new HashSet<string>(comparer)))
+        foreach (var manifest in FindManifests(addons))
         {
             if (sourceManifests.Contains(manifest))
             {
@@ -57,37 +57,32 @@ internal static class PrebuiltAddonValidator
         return count;
     }
 
-    private static IEnumerable<string> FindManifests(DirectoryInfo folder, HashSet<string> ancestors)
+    private static IEnumerable<string> FindManifests(DirectoryInfo addons)
     {
-        if (File.Exists(Path.Combine(folder.FullName, ".gdignore")) ||
-            File.Exists(Path.Combine(folder.FullName, "project.godot")))
+        static bool IsIgnoredDirectory(DirectoryInfo directory) =>
+            File.Exists(Path.Combine(directory.FullName, ".gdignore")) ||
+            File.Exists(Path.Combine(directory.FullName, "project.godot"));
+        static bool IsHidden(FileSystemInfo entry) =>
+            entry.Name.StartsWith('.') || entry.Attributes.HasFlag(FileAttributes.Hidden);
+
+        if (IsIgnoredDirectory(addons))
         {
             yield break;
         }
-        string location = folder.ResolveLinkTarget(true)?.FullName ?? folder.FullName;
-        if (!ancestors.Add(location))
+        foreach (var addon in addons.EnumerateDirectories())
         {
-            yield break;
-        }
-        foreach (var entry in folder.EnumerateFileSystemInfos())
-        {
-            if (entry.Name.StartsWith('.') || entry.Attributes.HasFlag(FileAttributes.Hidden))
+            if (IsHidden(addon) || IsIgnoredDirectory(addon))
             {
                 continue;
             }
-            if (entry is DirectoryInfo child)
+            foreach (var file in addon.EnumerateFiles())
             {
-                foreach (string path in FindManifests(child, ancestors))
+                if (file.Extension.Equals(".gdextension", StringComparison.OrdinalIgnoreCase) && !IsHidden(file))
                 {
-                    yield return path;
+                    yield return file.FullName;
                 }
             }
-            else if (entry.Extension.Equals(".gdextension", StringComparison.OrdinalIgnoreCase))
-            {
-                yield return entry.FullName;
-            }
         }
-        ancestors.Remove(location);
     }
 
     private static string? SelectLibrary(string root, string manifest, HashSet<string> features)
