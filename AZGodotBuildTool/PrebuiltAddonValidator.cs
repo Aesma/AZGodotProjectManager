@@ -13,7 +13,7 @@ internal static class PrebuiltAddonValidator
             return 0;
         }
 
-        var comparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var comparer = StringComparer.OrdinalIgnoreCase;
         var sourceManifests = libraries.Select(l => l.Manifest).ToHashSet(comparer);
         string config = target.Configuration.ToLowerInvariant();
         var features = new HashSet<string>(StringComparer.Ordinal)
