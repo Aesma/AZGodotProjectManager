@@ -56,8 +56,9 @@ internal static class Program
                 return 0;
             }
             var libraries = ProjectDiscovery.DiscoverLibraries(project);
+            var owners = ExtensionManifest.ManifestOwners(project, libraries);
             int prebuilt = command is "build" or "rebuild"
-                ? PrebuiltAddonValidator.Validate(project, libraries, target) : 0;
+                ? PrebuiltAddonValidator.Validate(project, owners, target) : 0;
             if (libraries.Count == 0)
             {
                 if (ide == "vs")
@@ -66,7 +67,7 @@ internal static class Program
                 }
                 else if (ide == "cmake")
                 {
-                    NativeBuilder.GenerateCMake(project, libraries, project.GodotCppSourceDir, target);
+                    NativeBuilder.GenerateCMake(project, [], project.GodotCppSourceDir, target);
                 }
                 else if (command == "rebuild")
                 {
@@ -78,28 +79,26 @@ internal static class Program
                 return 0;
             }
             string godotCppSourceDir = target.IsNative ? GetGodotCppSourceDir(project) : project.GodotCppSourceDir;
-            ExtensionManifest.CheckDestinations(libraries);
-            RegistrationGenerator.Generate(project, libraries);
+            ExtensionManifest.CheckDestinations(owners);
             if (ide == "vs")
             {
                 VisualStudioProjectGenerator.Generate(project, libraries, godotCppSourceDir, target);
                 return 0;
             }
-            foreach (var library in libraries)
-            {
-                ModuleRulesLoader.Load(project, library, target);
-            }
+            var plan = NativeBuildPlan.Create(project, libraries, target);
+            RegistrationGenerator.Generate(project, libraries, plan, target);
             if (command == "generate")
             {
-                NativeBuilder.GenerateCMake(project, libraries, godotCppSourceDir, target);
+                NativeBuilder.GenerateCMake(project, plan.Products, godotCppSourceDir, target);
                 return 0;
             }
+            var conflicts = ExtensionManifest.FindLayoutConflicts(project, owners, plan.Deployment, target);
             if (command == "rebuild")
             {
-                Clean(project, target);
+                NativeBuilder.Clean(project, target);
             }
-            NativeBuilder.Build(project, libraries, godotCppSourceDir, target);
-            ExtensionManifest.Deploy(project, libraries, target);
+            NativeBuilder.Build(project, plan.Products, godotCppSourceDir, target);
+            ExtensionManifest.Deploy(project, plan, target, conflicts);
             return 0;
         }
         catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException

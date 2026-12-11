@@ -24,7 +24,7 @@ internal static class RegistrationGenerator
         @"\G\s*\(\s*(?<name>" + Identifier + @")\s*,\s*(?:::)?(?<parent>" + TypeName + @")\s*\)");
     private static readonly Regex ReflectionMarker = new(@"\bGD_(?:CLASS|STRUCT|PROPERTY|FUNCTION|GENERATED_BODY)\s*\(");
 
-    public static void Generate(GodotProject project, List<NativeLibrary> libraries)
+    public static void Generate(GodotProject project, List<NativeLibrary> libraries, NativeBuildPlan plan, BuildTarget target)
     {
         var all = new Dictionary<string, RegisteredClass>(StringComparer.Ordinal);
         foreach (var library in libraries)
@@ -40,6 +40,8 @@ internal static class RegistrationGenerator
             }
             foreach (var module in library.Modules)
             {
+                var owned = new List<RegisteredClass>();
+                module.ReflectedHeaders.Clear();
                 foreach (var header in module.Headers)
                 {
                     string contents = File.ReadAllText(header);
@@ -50,6 +52,7 @@ internal static class RegistrationGenerator
                     }
                     foreach (var type in ReadClasses(library, header, contents))
                     {
+                        owned.Add(type);
                         if (!all.TryAdd(type.Name, type))
                         {
                             throw new InvalidOperationException(
@@ -57,11 +60,13 @@ internal static class RegistrationGenerator
                         }
                     }
                 }
+                WriteModuleRegistration(project, target, module, owned);
             }
         }
 
-        foreach (var library in libraries)
+        foreach (var product in plan.Products)
         {
+            var members = product.Members.ToHashSet();
             var ordered = new List<RegisteredClass>();
             var visiting = new HashSet<string>();
             var done = new HashSet<string>();
@@ -77,10 +82,10 @@ internal static class RegistrationGenerator
                 }
                 if (all.TryGetValue(type.Parent, out var parent))
                 {
-                    if (parent.Library != library)
+                    if (!members.Contains(parent.Library))
                     {
                         throw new InvalidOperationException(
-                            $"{type.Location}: base '{type.Parent}' is in a different native library.");
+                            $"{type.Location}: base '{type.Parent}' is outside '{product.TargetName}'; declare its module dependency.");
                     }
                     Visit(parent);
                 }
@@ -89,11 +94,11 @@ internal static class RegistrationGenerator
                 ordered.Add(type);
             }
 
-            foreach (var type in all.Values.Where(t => t.Library == library))
+            foreach (var type in all.Values.Where(t => members.Contains(t.Library)))
             {
                 Visit(type);
             }
-            WriteRegistration(project, library, ordered);
+            WriteRegistration(project, target, product, ordered);
         }
     }
 
@@ -159,35 +164,39 @@ internal static class RegistrationGenerator
         }
     }
 
-    private static void WriteRegistration(GodotProject project, NativeLibrary library, List<RegisteredClass> classes)
+    private static void WriteModuleRegistration(GodotProject project, BuildTarget target, NativeModule module, List<RegisteredClass> owned)
+    {
+        module.RegistrationSource = null;
+        if (owned.Count == 0)
+        {
+            return;
+        }
+        // Compile each class registration with its declaring module's private definitions.
+        string folder = Path.Combine(target.ConfigPath(Path.Combine(project.BuildDirectory, "generated")), ".modules", module.Name);
+        module.RegistrationSource = Path.Combine(folder, "classes.cpp");
+        var unit = new StringBuilder("#include <godot_cpp/core/class_db.hpp>\n");
+        foreach (var header in owned.Select(c => c.Header).Distinct())
+        {
+            var include = Path.GetRelativePath(folder, header).Replace('\\', '/');
+            unit.AppendLine($"#include \"{include}\"");
+        }
+        foreach (var type in owned)
+        {
+            unit.AppendLine($"void az_register_{type.Name}() {{ GDREGISTER_CLASS({type.QualifiedName}); }}");
+        }
+        NativeBuilder.WriteIfChanged(module.RegistrationSource, unit.ToString());
+    }
+
+    private static void WriteRegistration(GodotProject project, BuildTarget target, NativeProduct product, List<RegisteredClass> classes)
     {
         var output = new StringBuilder();
         output.AppendLine("#include <godot_cpp/godot.hpp>");
         output.AppendLine("#include <godot_cpp/core/class_db.hpp>");
-        var path = library.RegistrationFile(project);
-        foreach (var module in library.Modules)
+        foreach (var type in classes)
         {
-            var owned = classes.Where(c => module.Headers.Contains(c.Header)).ToArray();
-            if (owned.Length == 0)
-            {
-                continue;
-            }
-            // Compile each class registration with its own module's definitions. They can change its C++ layout.
-            var unit = new StringBuilder("#include <godot_cpp/core/class_db.hpp>\n");
-            module.RegistrationSource = Path.Combine(Path.GetDirectoryName(path)!, module.Name, "classes.cpp");
-            foreach (var header in owned.Select(c => c.Header).Distinct())
-            {
-                var include = Path.GetRelativePath(Path.GetDirectoryName(module.RegistrationSource)!, header).Replace('\\', '/');
-                unit.AppendLine($"#include \"{include}\"");
-            }
-            foreach (var type in owned)
-            {
-                output.AppendLine($"void az_register_{type.Name}();");
-                unit.AppendLine($"void az_register_{type.Name}() {{ GDREGISTER_CLASS({type.QualifiedName}); }}");
-            }
-            NativeBuilder.WriteIfChanged(module.RegistrationSource, unit.ToString());
+            output.AppendLine($"void az_register_{type.Name}();");
         }
-        var entries = library.Modules.SelectMany(m => m.ReflectedHeaders).Select(h => ReflectionEntry(project, h)).ToArray();
+        var entries = product.Modules.SelectMany(m => m.ReflectedHeaders).Select(h => ReflectionEntry(project, h)).ToArray();
         foreach (var entry in entries)
         {
             output.AppendLine($"void {entry}();");
@@ -210,7 +219,7 @@ internal static class RegistrationGenerator
 
             static void terminate(godot::ModuleInitializationLevel) {}
 
-            extern "C" GDExtensionBool GDE_EXPORT {{library.Symbol}}(
+            extern "C" GDExtensionBool GDE_EXPORT {{product.Owner.Symbol}}(
                     GDExtensionInterfaceGetProcAddress get_proc_address, GDExtensionClassLibraryPtr library,
                     GDExtensionInitialization *initialization) {
                 godot::GDExtensionBinding::InitObject init(get_proc_address, library, initialization);
@@ -220,7 +229,7 @@ internal static class RegistrationGenerator
                 return init.init();
             }
             """);
-        NativeBuilder.WriteIfChanged(path, output.ToString());
+        NativeBuilder.WriteIfChanged(product.RegistrationFile(project, target), output.ToString());
     }
 
     internal static string ReflectionEntry(GodotProject project, string header)

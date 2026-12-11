@@ -42,8 +42,6 @@ internal sealed record NativeLibrary(string Name, string Destination, bool IsAdd
         return "Binaries/" + platform;
     }
     public string BinaryName(BuildTarget target) => Name + target.Suffix;
-    public string RegistrationFile(GodotProject project) =>
-        Path.Combine(project.BuildDirectory, "generated", Name, "register_types.cpp");
 }
 
 internal static class ProjectDiscovery
@@ -177,10 +175,7 @@ internal static class ProjectDiscovery
                 + Environment.NewLine + string.Join(Environment.NewLine, invalidNames));
         }
         errors.AddRange(DuplicateNameErrors("addon", addonDirectories));
-        foreach (var library in result)
-        {
-            errors.AddRange(DuplicateNameErrors("module", library.Modules.Select(module => module.Root)));
-        }
+        errors.AddRange(DuplicateNameErrors("module", result.SelectMany(library => library.Modules).Select(module => module.Root)));
         if (errors.Count > 0)
         {
             throw new InvalidOperationException(string.Join(Environment.NewLine, errors));

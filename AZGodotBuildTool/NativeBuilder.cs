@@ -9,12 +9,12 @@ internal static class NativeBuilder
     public static string StageDirectory(GodotProject project, BuildTarget target) =>
         target.ConfigPath(Path.Combine(project.BuildDirectory, "stage", project.ApiVersion));
 
-    public static string StagedBinary(GodotProject project, NativeLibrary library, BuildTarget target) =>
-        Path.Combine(StageDirectory(project, target), library.Name, library.BinaryName(target));
+    public static string StagedBinary(GodotProject project, NativeProduct product, BuildTarget target) =>
+        Path.Combine(StageDirectory(project, target), product.TargetName, product.Owner.BinaryName(target));
 
-    public static void Build(GodotProject project, List<NativeLibrary> libraries, string godotCppSourceDir, BuildTarget target)
+    public static void Build(GodotProject project, List<NativeProduct> products, string godotCppSourceDir, BuildTarget target)
     {
-        var build = Configure(project, libraries, godotCppSourceDir, target);
+        var build = Configure(project, products, godotCppSourceDir, target);
         string[] parallel = Environment.GetEnvironmentVariable("CMAKE_BUILD_PARALLEL_LEVEL") is null ? ["--parallel"] : [];
         RunCMake(project.Root, ["--build", build, "--config", target.Configuration, .. parallel]);
     }
@@ -31,18 +31,18 @@ internal static class NativeBuilder
         }
     }
 
-    public static string PrepareIde(GodotProject project, List<NativeLibrary> libraries, string godotCppSourceDir, BuildTarget target)
+    public static string PrepareIde(GodotProject project, List<NativeProduct> products, string godotCppSourceDir, BuildTarget target)
     {
-        var build = Configure(project, libraries, godotCppSourceDir, target);
-        GenerateHeaders(project, libraries, target, build);
+        var build = Configure(project, products, godotCppSourceDir, target);
+        GenerateHeaders(project, products, target, build);
         return build;
     }
 
-    public static void GenerateCMake(GodotProject project, List<NativeLibrary> libraries, string godotCppSourceDir, BuildTarget target)
+    public static void GenerateCMake(GodotProject project, List<NativeProduct> products, string godotCppSourceDir, BuildTarget target)
     {
-        var source = WriteProject(project, libraries, godotCppSourceDir, target);
+        var source = WriteProject(project, products, godotCppSourceDir, target);
         Console.WriteLine($"CMake project: {Path.Combine(source, "CMakeLists.txt")}");
-        if (libraries.Count == 0)
+        if (products.Count == 0)
         {
             return;
         }
@@ -52,7 +52,7 @@ internal static class NativeBuilder
             return;
         }
         var build = ConfigureTree(project, source, target);
-        GenerateHeaders(project, libraries, target, build);
+        GenerateHeaders(project, products, target, build);
         if (target.Platform != DesktopPlatform.Windows)
         {
             Console.WriteLine($"Compilation database: {Path.Combine(build, "compile_commands.json")}");
@@ -62,17 +62,17 @@ internal static class NativeBuilder
     private static string BuildDirectory(GodotProject project, BuildTarget target) =>
         target.ConfigPath(Path.Combine(project.BuildDirectory, "native", project.ApiVersion));
 
-    private static void GenerateHeaders(GodotProject project, List<NativeLibrary> libraries, BuildTarget target, string build)
+    private static void GenerateHeaders(GodotProject project, List<NativeProduct> products, BuildTarget target, string build)
     {
-        string goal = libraries.SelectMany(l => l.Modules).Any(m => m.ReflectedHeaders.Count > 0)
+        string goal = products.SelectMany(l => l.Modules).Any(m => m.ReflectedHeaders.Count > 0)
             ? "azreflect_generate_all" : "generate_bindings";
         RunCMake(project.Root, "--build", build, "--config", target.Configuration, "--target", goal);
     }
 
-    private static string Configure(GodotProject project, List<NativeLibrary> libraries, string godotCppSourceDir, BuildTarget target) =>
-        ConfigureTree(project, WriteProject(project, libraries, godotCppSourceDir, target), target);
+    private static string Configure(GodotProject project, List<NativeProduct> products, string godotCppSourceDir, BuildTarget target) =>
+        ConfigureTree(project, WriteProject(project, products, godotCppSourceDir, target), target);
 
-    private static string WriteProject(GodotProject project, List<NativeLibrary> libraries, string godotCppSourceDir, BuildTarget target)
+    private static string WriteProject(GodotProject project, List<NativeProduct> products, string godotCppSourceDir, BuildTarget target)
     {
         var source = target.ConfigPath(Path.Combine(project.BuildDirectory, "cmake"));
         string config = target.Configuration;
@@ -105,62 +105,66 @@ internal static class NativeBuilder
         cmake.AppendLine($"set(GODOTCPP_API_VERSION {project.ApiVersion} CACHE STRING \"\" FORCE)");
         string template = config == "Debug" ? "template_debug" : "template_release";
         cmake.AppendLine($"set(GODOTCPP_TARGET {template} CACHE STRING \"\" FORCE)");
-        if (libraries.Count > 0)
+        if (products.Count > 0)
         {
             cmake.AppendLine("add_subdirectory(\"${AZGODOTBUILDTOOL_GODOT_CPP}\" godot-cpp)");
         }
-        if (libraries.Count > 0)
+        if (products.Count > 0)
         {
             cmake.AppendLine($"set(AZREFLECT_SDK {ProjectPath(AppContext.BaseDirectory)} CACHE PATH \"AZGodotHeaderTool installation on the build host\")");
         }
-        if (libraries.SelectMany(l => l.Modules).Any(m => m.ReflectedHeaders.Count != 0))
+        if (products.SelectMany(l => l.Modules).Any(m => m.ReflectedHeaders.Count != 0))
         {
             cmake.AppendLine("include(\"${AZREFLECT_SDK}/cmake/AZGodotHeaderTool.cmake\")");
         }
-        foreach (var library in libraries)
+        var configuredModules = new HashSet<NativeModule>();
+        foreach (var product in products)
         {
-            var id = library.Name;
+            var id = product.TargetName;
             cmake.AppendLine($"add_library({id} SHARED");
-            cmake.AppendLine($"    {ProjectPath(library.RegistrationFile(project))}");
-            foreach (var module in library.Modules)
+            cmake.AppendLine($"    {ProjectPath(product.RegistrationFile(project, target))}");
+            foreach (var module in product.Modules)
             {
                 if (module.RegistrationSource != null)
                 {
                     cmake.AppendLine($"    {ProjectPath(module.RegistrationSource)}");
                 }
             }
-            foreach (var file in library.Sources)
+            foreach (var file in product.Modules.SelectMany(m => m.Sources))
             {
                 cmake.AppendLine($"    {ProjectPath(file)}");
             }
             cmake.AppendLine(")");
             cmake.AppendLine($"target_link_libraries({id} PRIVATE godot::cpp");
-            foreach (string file in library.Modules.SelectMany(m => m.Rules.PrivateLibraries.Select(m.ResolvePath)).Distinct())
+            foreach (string file in product.Modules.SelectMany(m => m.Rules.PrivateLibraries.Select(m.ResolvePath)).Distinct())
             {
                 cmake.AppendLine($"    {ProjectPath(file)}");
             }
-            foreach (string system in library.Modules.SelectMany(m => m.Rules.SystemLibraries).Distinct())
+            foreach (string system in product.Modules.SelectMany(m => m.Rules.SystemLibraries).Distinct())
             {
                 cmake.AppendLine($"    {Quote(system)}");
             }
             cmake.AppendLine(")");
             cmake.AppendLine($"target_compile_features({id} PRIVATE cxx_std_17)");
             cmake.AppendLine($"target_include_directories({id} PRIVATE \"${{AZREFLECT_SDK}}/include\")");
-            foreach (var module in library.Modules)
+            foreach (var module in product.Modules)
             {
                 List<string> sources = [.. module.Sources];
                 if (module.RegistrationSource != null)
                 {
                     sources.Add(module.RegistrationSource);
                 }
-                WriteSourceIncludes(cmake, sources, module.IncludeDirectories);
-                if (sources.Count > 0 && module.Rules.PrivateDefinitions.Count > 0)
+                if (configuredModules.Add(module))
                 {
-                    cmake.AppendLine($"set_property(SOURCE {string.Join(' ', sources.Select(ProjectPath))} APPEND PROPERTY COMPILE_DEFINITIONS {string.Join(' ', module.Rules.PrivateDefinitions.Select(Quote))})");
+                    WriteSourceIncludes(cmake, sources, module.IncludeDirectories);
+                    if (sources.Count > 0 && module.Rules.PrivateDefinitions.Count > 0)
+                    {
+                        cmake.AppendLine($"set_property(SOURCE {string.Join(' ', sources.Select(ProjectPath))} APPEND PROPERTY COMPILE_DEFINITIONS {string.Join(' ', module.Rules.PrivateDefinitions.Select(Quote))})");
+                    }
                 }
                 foreach (var header in module.ReflectedHeaders)
                 {
-                    cmake.AppendLine($"azreflect_generate({id} HEADER {ProjectPath(header)} ENTRY {RegistrationGenerator.ReflectionEntry(project, header)}");
+                    cmake.AppendLine($"azreflect_generate({id} TARGET_OUTPUT HEADER {ProjectPath(header)} ENTRY {RegistrationGenerator.ReflectionEntry(project, header)}");
                     cmake.AppendLine($"    SOURCE_INCLUDES {string.Join(' ', module.IncludeDirectories.Select(ProjectPath))}");
                     if (module.Rules.PrivateDefinitions.Count > 0)
                     {
@@ -173,7 +177,7 @@ internal static class NativeBuilder
                     cmake.AppendLine(")");
                 }
             }
-            var binary = StagedBinary(project, library, target);
+            var binary = StagedBinary(project, product, target);
             var stage = ProjectPath(Path.GetDirectoryName(binary)!);
             var suffix = config.ToUpperInvariant();
             cmake.AppendLine($"set_target_properties({id} PROPERTIES");

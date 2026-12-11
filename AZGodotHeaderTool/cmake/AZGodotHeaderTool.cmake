@@ -3,7 +3,7 @@ include_guard(GLOBAL)
 # AZREFLECT_TOOL may point to a published DLL or apphost on the build host.
 function(azreflect_generate target)
     cmake_parse_arguments(ARG
-        ""
+        "TARGET_OUTPUT"
         "HEADER;ENTRY"
         "INCLUDES;DEFINITIONS;SOURCE_INCLUDES;SOURCE_DEFINITIONS;PLUGINS;PLUGIN_PATHS"
         ${ARGN}
@@ -27,7 +27,11 @@ function(azreflect_generate target)
     else()
         set(command "${AZREFLECT_TOOL}")
     endif()
-    set(dir "${CMAKE_CURRENT_BINARY_DIR}/azreflect/$<CONFIG>/${ARG_ENTRY}")
+    set(dir "${CMAKE_CURRENT_BINARY_DIR}/azreflect/$<CONFIG>")
+    if(ARG_TARGET_OUTPUT)
+        string(APPEND dir "/${target}")
+    endif()
+    string(APPEND dir "/${ARG_ENTRY}")
     set(out "${dir}/reflection.cpp")
     set(args "${dir}/clang.args")
     target_include_directories("${target}" PRIVATE "${sdk}/include" ${ARG_INCLUDES})
@@ -58,7 +62,8 @@ function(azreflect_generate target)
         set(values "$<FILTER:$<TARGET_PROPERTY:${target},${prop}>,EXCLUDE,^$>")
         string(APPEND content "$<$<BOOL:${values}>:${prefix}$<JOIN:${values},\n${prefix}>>\n")
     endforeach()
-    string(APPEND content "-D${target}_EXPORTS\n")
+    string(MAKE_C_IDENTIFIER "${target}_EXPORTS" export_definition)
+    string(APPEND content "-D${export_definition}\n")
     if(CMAKE_CXX_COMPILER_TARGET)
         string(APPEND content "--target=${CMAKE_CXX_COMPILER_TARGET}\n")
     elseif(MSVC)
@@ -148,7 +153,14 @@ function(azreflect_generate target)
         VERBATIM
     )
     target_sources("${target}" PRIVATE "${out}")
-    set(codegen "${target}_${ARG_ENTRY}_codegen")
+    if(ARG_TARGET_OUTPUT)
+        # MSBuild repeats the utility target name in its intermediate file paths.
+        string(SHA256 codegen_hash "${target}/${ARG_ENTRY}")
+        string(SUBSTRING "${codegen_hash}" 0 20 codegen_id)
+        set(codegen "azreflect_${codegen_id}")
+    else()
+        set(codegen "${target}_${ARG_ENTRY}_codegen")
+    endif()
     add_custom_target("${codegen}" DEPENDS "${out}")
     if(NOT TARGET azreflect_generate_all)
         add_custom_target(azreflect_generate_all)

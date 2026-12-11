@@ -7,12 +7,25 @@ namespace AZGodotBuildTool;
 
 internal static class ModuleRulesLoader
 {
-    public static void Load(GodotProject project, NativeLibrary library, BuildTarget target)
+    public static void Load(GodotProject project, IReadOnlyList<NativeLibrary> libraries, BuildTarget target)
+    {
+        foreach (var library in libraries)
+        {
+            ConfigureRules(project, library, target, NativeBuildPlan.StandaloneName(library, libraries));
+        }
+        var modules = libraries.SelectMany(library => library.Modules).ToDictionary(m => m.Name, StringComparer.OrdinalIgnoreCase);
+        foreach (var module in modules.Values)
+        {
+            ResolveIncludes(module, modules);
+        }
+    }
+
+    private static void ConfigureRules(GodotProject project, NativeLibrary library, BuildTarget target, string targetName)
     {
         var ruleModules = library.Modules.Where(m => File.Exists(m.RulesFile)).ToArray();
         if (ruleModules.Length > 0)
         {
-            var assembly = Compile(project, library, ruleModules);
+            var assembly = Compile(project, targetName, ruleModules);
             foreach (var module in ruleModules)
             {
                 var type = assembly.GetTypes().SingleOrDefault(t =>
@@ -29,55 +42,54 @@ internal static class ModuleRulesLoader
                 module.Rules = rules;
             }
         }
+    }
 
-        var byName = library.Modules.ToDictionary(m => m.Name, StringComparer.Ordinal);
-        foreach (var module in library.Modules)
+    private static void ResolveIncludes(NativeModule module, Dictionary<string, NativeModule> byName)
+    {
+        var includes = module.IncludeDirectories;
+        includes.Clear();
+        includes.Add(module.Root);
+        foreach (string directory in new[] { "Public", "Private" }.Select(d => Path.Combine(module.Root, d)))
         {
-            var includes = module.IncludeDirectories;
-            includes.Clear();
-            includes.Add(module.Root);
-            foreach (string directory in new[] { "Public", "Private" }.Select(d => Path.Combine(module.Root, d)))
+            if (Directory.Exists(directory))
             {
-                if (Directory.Exists(directory))
-                {
-                    includes.Add(directory);
-                }
+                includes.Add(directory);
             }
-            includes.AddRange(module.Rules.PrivateIncludePaths.Select(module.ResolvePath));
+        }
+        includes.AddRange(module.Rules.PrivateIncludePaths.Select(module.ResolvePath));
 
-            var visited = new HashSet<string>();
-            void ImportPublic(string name, NativeModule requester)
+        var visited = new HashSet<string>();
+        void ImportPublic(string name, NativeModule requester)
+        {
+            if (!byName.TryGetValue(name, out var dependency))
             {
-                if (!byName.TryGetValue(name, out var dependency))
-                {
-                    throw new InvalidOperationException(
-                        $"{requester.RulesFile}: unknown module '{name}' in {library.Name}.");
-                }
-                if (!visited.Add(name))
-                {
-                    return;
-                }
-                string directory = Path.Combine(dependency.Root, "Public");
-                if (Directory.Exists(directory))
-                {
-                    includes.Add(directory);
-                }
-                foreach (string inherited in dependency.Rules.PublicDependencies)
-                {
-                    ImportPublic(inherited, dependency);
-                }
+                throw new InvalidOperationException(
+                    $"{requester.RulesFile}: unknown module '{name}'.");
             }
-            foreach (string name in module.Rules.PrivateDependencies.Concat(module.Rules.PublicDependencies))
+            if (!visited.Add(name))
             {
-                ImportPublic(name, module);
+                return;
             }
+            string directory = Path.Combine(dependency.Root, "Public");
+            if (Directory.Exists(directory))
+            {
+                includes.Add(directory);
+            }
+            foreach (string inherited in dependency.Rules.PublicDependencies)
+            {
+                ImportPublic(inherited, dependency);
+            }
+        }
+        foreach (string name in module.Rules.PrivateDependencies.Concat(module.Rules.PublicDependencies))
+        {
+            ImportPublic(name, module);
         }
     }
 
-    private static Assembly Compile(GodotProject project, NativeLibrary library, NativeModule[] modules)
+    private static Assembly Compile(GodotProject project, string targetName, NativeModule[] modules)
     {
-        var folder = Path.Combine(project.BuildDirectory, "rules", BuildTarget.HostPlatform.ToString(), library.Name);
-        string name = library.Name + ".Rules";
+        var folder = Path.Combine(project.BuildDirectory, "rules", BuildTarget.HostPlatform.ToString(), targetName);
+        string name = targetName + ".Rules";
         string path = Path.Combine(folder, name + ".csproj");
         var definition = new XElement("Project", new XAttribute("Sdk", "Microsoft.NET.Sdk"),
             new XElement("PropertyGroup", new XElement("TargetFramework", "net10.0"),
@@ -101,7 +113,7 @@ internal static class ModuleRulesLoader
         process.WaitForExit();
         if (process.ExitCode != 0)
         {
-            throw new InvalidOperationException($"Failed to compile {library.Name} module rules.");
+            throw new InvalidOperationException($"Failed to compile {targetName} module rules.");
         }
         return AssemblyLoadContext.Default.LoadFromAssemblyPath(
             Path.Combine(folder, "bin", "Release", "net10.0", name + ".dll"));

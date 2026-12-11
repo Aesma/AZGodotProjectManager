@@ -78,7 +78,11 @@ Use `generate --ide cmake` for a CMake project. You can generate inputs for anot
 
 ### Modules and addons
 
-The build tool discovers game modules under `Source/<Module>/` and links them into one game library. Under `addons/<addon>/Source/<Module>/`, the modules of each addon link into that addon's own library. An optional `<Module>.Build.cs` declares dependencies, include paths, link libraries, and runtime files.
+Game modules live in `Source/<Module>/` and addon modules in `addons/<addon>/Source/<Module>/`. Module directory names must be unique across the project, ignoring case. Declare module names in `PublicDependencies` or `PrivateDependencies` in `<Module>.Build.cs`. The tool resolves those rules per platform and configuration and compiles each library with its transitive source-library dependencies. Public and private dependencies retain their existing header visibility.
+
+For example, if a module in B declares `PrivateDependencies.Add("Actors")` and A owns `Actors`, the build stages A's independently usable binary, descriptor and runtime files under the target directory in `.build/stage/<API>/`. It deploys the combined A+B binary under `addons/B/Binaries/<platform>/`. The project loads a single descriptor, `addons/B/B.gdextension`, and registers base classes before derived classes. To use A on its own, copy its staged package into another project.
+
+Consumers sharing a dependency deploy as one group. The game hosts the group when it participates. Otherwise the first top-level consumer in ordinal name order hosts it. Targets can have different dependencies. When group membership changes, the build warns about the affected descriptors and replaces their mappings with the current target after a successful build. Targets with the same grouping keep their mappings together.
 
 - In the game, `Gameplay` declares a private dependency on `GameData` to call its save API. Only `GameData` configures SQLite. [Gameplay rules](examples/NativeDemo/Source/Gameplay/Gameplay.Build.cs) · [GameData rules](examples/NativeDemo/Source/GameData/GameData.Build.cs)
 - In the addon, `DemoLabel` depends on `LabelStyle` for its display text. A dependency exposes the module's `Public/` headers. Public dependencies propagate to consumers, while private dependencies apply to the declaring module. [DemoLabel rules](examples/NativeDemo/addons/demo_label/Source/DemoLabel/DemoLabel.Build.cs)

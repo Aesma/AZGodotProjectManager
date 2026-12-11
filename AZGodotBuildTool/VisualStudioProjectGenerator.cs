@@ -22,18 +22,17 @@ internal static class VisualStudioProjectGenerator
         var folder = Path.Combine(project.BuildDirectory, "ide");
         // An empty project can generate its solution before the first source file exists.
         var projects = libraries.Count > 0 ? libraries : [NativeLibrary.FromDirectory(project.Root, false)];
-        var files = new Dictionary<string, string> { [solution] = Solution(projects) };
+        var names = projects.ToDictionary(library => library, library => NativeBuildPlan.StandaloneName(library, projects));
+        var files = new Dictionary<string, string> { [solution] = Solution(projects, names) };
         var models = new Dictionary<string, IndexModel>();
         if (godotCppSourceDir is not null)
         {
             foreach (var config in Configs)
             {
                 var variant = target with { Configuration = config };
-                foreach (var library in libraries)
-                {
-                    ModuleRulesLoader.Load(project, library, variant);
-                }
-                var build = NativeBuilder.PrepareIde(project, libraries, godotCppSourceDir, variant);
+                var plan = NativeBuildPlan.Create(project, libraries, variant);
+                RegistrationGenerator.Generate(project, libraries, plan, variant);
+                var build = NativeBuilder.PrepareIde(project, plan.Products, godotCppSourceDir, variant);
                 models.Add(config, new(build, libraries.SelectMany(l => l.Modules)
                     .ToDictionary(m => m, m => new ModuleIndex(string.Join(';', m.IncludeDirectories),
                         string.Join(';', m.Rules.PrivateDefinitions)))));
@@ -55,7 +54,7 @@ internal static class VisualStudioProjectGenerator
                     items.Add(("None", module.RulesFile, module));
                 }
             }
-            files.Add(path, ProjectFile(library, directory, invocation, models, items));
+            files.Add(path, ProjectFile(library, names[library], directory, invocation, models, items));
             files.Add(path + ".filters", Filters(project.Root, directory, items));
         }
         foreach (var path in files.Keys)
@@ -96,7 +95,7 @@ internal static class VisualStudioProjectGenerator
         return $"\"{buildToolPath}\"";
     }
 
-    private static string ProjectFile(NativeLibrary library, string folder, string invocation,
+    private static string ProjectFile(NativeLibrary library, string targetName, string folder, string invocation,
         Dictionary<string, IndexModel> models, List<(string Kind, string Path, NativeModule Module)> items)
     {
         var root = new XElement(Ms + "Project", new XAttribute("DefaultTargets", "Build"),
@@ -104,7 +103,7 @@ internal static class VisualStudioProjectGenerator
                 Configs.Select(c => new XElement(Ms + "ProjectConfiguration", new XAttribute("Include", c + "|x64"),
                     Property("Configuration", c), Property("Platform", "x64")))),
             new XElement(Ms + "PropertyGroup", new XAttribute("Label", "Globals"),
-                Property("ProjectGuid", Id(library.Name)), Property("Keyword", "MakeFileProj"),
+                Property("ProjectGuid", Id(targetName)), Property("Keyword", "MakeFileProj"),
                 Property("DisableFastUpToDateCheck", "true")),
             Import("Microsoft.Cpp.Default.props"));
         foreach (var config in Configs)
@@ -113,7 +112,7 @@ internal static class VisualStudioProjectGenerator
                 Property("ConfigurationType", "Makefile"));
             if (models.TryGetValue(config, out var model))
             {
-                string indexFile = Path.Combine(model.Build, $"{library.Name}-{config}.index");
+                string indexFile = Path.Combine(model.Build, $"{targetName}-{config}.index");
                 string[] index = File.ReadAllLines(indexFile);
                 if (index.Length != 4)
                 {
@@ -187,7 +186,7 @@ internal static class VisualStudioProjectGenerator
                 Property("UniqueIdentifier", Id(g))))), entries));
     }
 
-    private static string Solution(List<NativeLibrary> projects)
+    private static string Solution(List<NativeLibrary> projects, Dictionary<NativeLibrary, string> names)
     {
         var text = new StringBuilder();
         text.AppendLine("Microsoft Visual Studio Solution File, Format Version 12.00");
@@ -202,7 +201,7 @@ internal static class VisualStudioProjectGenerator
         }
         foreach (var library in projects)
         {
-            text.AppendLine($"Project(\"{CppProjectType}\") = \"{library.Name}\", \".build\\ide\\{ProjectFileName(library)}\", \"{Id(library.Name)}\"");
+            text.AppendLine($"Project(\"{CppProjectType}\") = \"{library.Name}\", \".build\\ide\\{ProjectFileName(library)}\", \"{Id(names[library])}\"");
             text.AppendLine("EndProject");
         }
         text.AppendLine("Global");
@@ -217,7 +216,7 @@ internal static class VisualStudioProjectGenerator
         {
             foreach (var c in Configs)
             {
-                var key = $"{Id(library.Name)}.{c}|x64";
+                var key = $"{Id(names[library])}.{c}|x64";
                 text.AppendLine($"\t\t{key}.ActiveCfg = {c}|x64");
                 // Each project has its own index settings, but the solution dispatches once.
                 if (library == projects[0])
@@ -232,7 +231,7 @@ internal static class VisualStudioProjectGenerator
             text.AppendLine("\tGlobalSection(NestedProjects) = preSolution");
             foreach (var addon in addons)
             {
-                text.AppendLine($"\t\t{Id(addon.Name)} = {addonFolderId}");
+                text.AppendLine($"\t\t{Id(names[addon])} = {addonFolderId}");
             }
             text.AppendLine("\tEndGlobalSection");
         }
