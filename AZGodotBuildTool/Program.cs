@@ -56,9 +56,8 @@ internal static class Program
                 return 0;
             }
             var libraries = ProjectDiscovery.DiscoverLibraries(project);
-            var owners = ExtensionManifest.ManifestOwners(project, libraries);
             int prebuilt = command is "build" or "rebuild"
-                ? PrebuiltAddonValidator.Validate(project, owners, target) : 0;
+                ? PrebuiltAddonValidator.Validate(project, libraries, target) : 0;
             if (libraries.Count == 0)
             {
                 if (ide == "vs")
@@ -79,7 +78,7 @@ internal static class Program
                 return 0;
             }
             string godotCppSourceDir = target.IsNative ? GetGodotCppSourceDir(project) : project.GodotCppSourceDir;
-            ExtensionManifest.CheckDestinations(owners);
+            ExtensionManifest.CheckDestinations(libraries);
             if (ide == "vs")
             {
                 VisualStudioProjectGenerator.Generate(project, libraries, godotCppSourceDir, target);
@@ -92,7 +91,7 @@ internal static class Program
                 NativeBuilder.GenerateCMake(project, plan.Products, godotCppSourceDir, target);
                 return 0;
             }
-            var conflicts = ExtensionManifest.FindLayoutConflicts(project, owners, plan.Deployment, target);
+            var conflicts = ExtensionManifest.FindLayoutConflicts(project, libraries, plan.Deployment, target);
             if (command == "rebuild")
             {
                 NativeBuilder.Clean(project, target);

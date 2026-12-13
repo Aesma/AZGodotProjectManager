@@ -40,47 +40,13 @@ internal static class ExtensionManifest
             ?? throw new InvalidOperationException($"Invalid source library list in descriptor for '{owner}'.");
     }
 
-    // Remember locally deployed hosts: a host can lose its Source directory while a member survives.
-    public static List<NativeLibrary> ManifestOwners(GodotProject project, List<NativeLibrary> sources)
-    {
-        var owners = sources.ToList();
-        string receipt = Path.Combine(project.BuildDirectory, "deployed-extensions.json");
-        if (!File.Exists(receipt))
-        {
-            return owners;
-        }
-        var sourceKeys = sources.Select(library => SourceKey(project, library)).ToHashSet(StringComparer.Ordinal);
-        foreach (string key in JsonSerializer.Deserialize<string[]>(File.ReadAllText(receipt)) ?? [])
-        {
-            if (sourceKeys.Contains(key))
-            {
-                continue;
-            }
-            bool addon = key.StartsWith("addons/", StringComparison.Ordinal);
-            if (key != "." && !(addon && key[7..].Length > 0 && key[7..] == Path.GetFileName(key) && key[7..] is not ("." or "..")))
-            {
-                throw new InvalidOperationException($"Invalid deployment owner '{key}' in '{receipt}'.");
-            }
-            var previous = NativeLibrary.FromDirectory(Path.GetFullPath(key, project.Root), addon);
-            if (File.Exists(previous.Manifest))
-            {
-                var lines = File.ReadAllLines(previous.Manifest);
-                if (IsGenerated(lines.FirstOrDefault()) && InstalledMembers(lines, key).Any(sourceKeys.Contains))
-                {
-                    owners.Add(previous);
-                }
-            }
-        }
-        return owners;
-    }
-
-    public static List<NativeLibrary> FindLayoutConflicts(GodotProject project, List<NativeLibrary> owners,
+    public static List<NativeLibrary> FindLayoutConflicts(GodotProject project, List<NativeLibrary> libraries,
         List<NativeProduct> deployment, BuildTarget target)
     {
         var active = deployment.ToDictionary(product => product.Owner);
         var conflicts = new List<NativeLibrary>();
         var affected = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var library in owners.Where(library => File.Exists(library.Manifest)))
+        foreach (var library in libraries.Where(library => File.Exists(library.Manifest)))
         {
             string owner = SourceKey(project, library);
             string[] previous = File.ReadAllLines(library.Manifest);
@@ -164,8 +130,6 @@ internal static class ExtensionManifest
                 QueuePackageClean(changes, directory);
             }
         }
-        changes.Write(Path.Combine(project.BuildDirectory, "deployed-extensions.json"),
-            [JsonSerializer.Serialize(plan.Deployment.Select(product => SourceKey(project, product.Owner)))]);
         changes.Apply(project);
         foreach (var product in plan.Deployment)
         {
@@ -225,8 +189,7 @@ internal static class ExtensionManifest
 
     public static void Clean(GodotProject project, BuildTarget variant)
     {
-        // Stage directories identify locally built targets even if the Source module was removed.
-        // A distributed addon can carry our manifest signature without having been built locally.
+        // Staged outputs can outlive the source modules of an addon that is now prebuilt.
         // Deployed names are shared by APIs. The last deployed binary may belong to an earlier project version.
         var stageRoot = Path.Combine(project.BuildDirectory, "stage");
         if (!Directory.Exists(stageRoot))
@@ -255,7 +218,12 @@ internal static class ExtensionManifest
                 }
                 string entrySymbol = (packages.Contains(name) ? name : Path.GetFileName(targetDir)) + "_init";
                 CleanMapping(changes, project, new(name, project.Root, false, []), variant, entrySymbol);
-                CleanMapping(changes, project, new(name, Path.Combine(project.Root, "addons", name), true, []), variant, entrySymbol);
+                string addon = Path.Combine(project.Root, "addons", name);
+                string source = Path.Combine(addon, "Source");
+                if (Directory.Exists(source) && Directory.EnumerateDirectories(source).Any())
+                {
+                    CleanMapping(changes, project, new(name, addon, true, []), variant, entrySymbol);
+                }
             }
             QueuePackageClean(changes, targetDir);
         }
