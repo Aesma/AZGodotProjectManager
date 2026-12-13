@@ -78,8 +78,6 @@ dotnet ../../AZGodotBuildTool/bin/Debug/net10.0/AZGodotBuildTool.dll generate --
 
 ### 模块与 addon
 
-NativeDemo 的 Gameplay 模块使用 C# 反射生成器。构建示例前先安装主机 LLVM/libclang，或将 `AZREFLECT_LIBCLANG` 指向相应的动态库。游戏和 addon 均可使用 `GD_CLASS`、`GD_STRUCT` 及外部处理器。[反射标记、Inspector 行为与接入示例](AZGodotHeaderTool/README.md)
-
 游戏模块位于 `Source/<Module>/`，插件模块位于 `addons/<addon>/Source/<Module>/`。模块目录名在整个项目内必须唯一，比较时忽略大小写。在 `<Module>.Build.cs` 中用 `PublicDependencies` 或 `PrivateDependencies` 引用模块名。构建工具按当前平台和配置，逐个模块解析这两种依赖。
 
 每个插件的独立包包含它自己的全部模块及其直接和间接依赖。要在另一个项目中使用该插件，可从 `.build/stage/<API>/` 对应平台和配置的目录中复制包含动态库、清单和运行时文件的独立包。部署到当前项目时，工具会按模块之间的依赖关系分组，保证每个模块只加载一次。每组使用一份清单，动态库位于清单所在目录下的 `Binaries/<平台目录>/`。
