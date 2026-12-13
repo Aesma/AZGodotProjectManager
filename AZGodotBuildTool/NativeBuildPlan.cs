@@ -14,6 +14,7 @@ internal sealed record NativeBuildPlan(List<NativeProduct> Products, List<Native
         var modules = libraries.SelectMany(library => library.Modules).ToDictionary(m => m.Name, StringComparer.OrdinalIgnoreCase);
         var dependencies = modules.Values.ToDictionary(module => module, module => module.Rules.PublicDependencies
             .Concat(module.Rules.PrivateDependencies).Select(name => modules[name]).ToHashSet());
+        CheckForCycles(dependencies);
         var closures = modules.Values.ToDictionary(module => module, module => Reachable(module, dependencies));
 
         // Standalone packages follow outgoing dependencies only, starting from every module of the owner.
@@ -28,7 +29,7 @@ internal sealed record NativeBuildPlan(List<NativeProduct> Products, List<Native
         }
 
         var deployment = new List<NativeProduct>();
-        foreach (var (owner, group) in DeploymentGroups(libraries, dependencies, closures))
+        foreach (var (owner, group) in DeploymentGroups(libraries, dependencies))
         {
             var active = standalone[owner];
             if (!group.SetEquals(active.Modules))
@@ -42,9 +43,43 @@ internal sealed record NativeBuildPlan(List<NativeProduct> Products, List<Native
         return new(products, deployment);
     }
 
+    private static void CheckForCycles(Dictionary<NativeModule, HashSet<NativeModule>> dependencies)
+    {
+        var completed = new HashSet<NativeModule>();
+        var path = new List<NativeModule>();
+        var visiting = new Dictionary<NativeModule, int>();
+
+        void Visit(NativeModule module)
+        {
+            if (completed.Contains(module))
+            {
+                return;
+            }
+            if (visiting.TryGetValue(module, out int start))
+            {
+                var cycle = path.Skip(start).Append(module).Select(member => member.Name);
+                throw new InvalidOperationException($"Circular module dependency detected: {string.Join(" -> ", cycle)}");
+            }
+
+            visiting.Add(module, path.Count);
+            path.Add(module);
+            foreach (var dependency in dependencies[module])
+            {
+                Visit(dependency);
+            }
+            path.RemoveAt(path.Count - 1);
+            visiting.Remove(module);
+            completed.Add(module);
+        }
+
+        foreach (var module in dependencies.Keys)
+        {
+            Visit(module);
+        }
+    }
+
     private static Dictionary<NativeLibrary, HashSet<NativeModule>> DeploymentGroups(
-        List<NativeLibrary> libraries, Dictionary<NativeModule, HashSet<NativeModule>> dependencies,
-        Dictionary<NativeModule, HashSet<NativeModule>> closures)
+        List<NativeLibrary> libraries, Dictionary<NativeModule, HashSet<NativeModule>> dependencies)
     {
         var owners = new Dictionary<NativeModule, NativeLibrary>();
         foreach (var library in libraries)
@@ -63,11 +98,7 @@ internal sealed record NativeBuildPlan(List<NativeProduct> Products, List<Native
             foreach (var dependency in required)
             {
                 neighbors[dependency].Add(module);
-                // Modules in a cycle are peers. Only a consumer outside the cycle outranks them.
-                if (!consumed.Contains(dependency) && !closures[dependency].Contains(module))
-                {
-                    consumed.UnionWith(closures[dependency]);
-                }
+                consumed.Add(dependency);
             }
         }
 
