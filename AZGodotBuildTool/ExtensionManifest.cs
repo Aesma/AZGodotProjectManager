@@ -26,32 +26,55 @@ internal static class ExtensionManifest
         }
     }
 
-    private const string MembersPrefix = "; AZGodotBuildTool source libraries: ";
+    private const string ModulesPrefix = "; AZGodotBuildTool source modules: ";
+    private const string LibrariesPrefix = "; AZGodotBuildTool source libraries: ";
+
+    private static bool IsMembershipMarker(string line) =>
+        line.StartsWith(ModulesPrefix, StringComparison.Ordinal) || line.StartsWith(LibrariesPrefix, StringComparison.Ordinal);
+
     private static string SourceKey(GodotProject project, NativeLibrary library) =>
         Path.GetRelativePath(project.Root, library.Destination).Replace('\\', '/');
 
-    private static string[] Members(GodotProject project, NativeProduct product) =>
-        product.Members.Select(member => SourceKey(project, member)).Order(StringComparer.Ordinal).ToArray();
+    private static string[] ModuleKeys(GodotProject project, IEnumerable<NativeModule> modules) =>
+        modules.Select(module => Path.GetRelativePath(project.Root, module.Root).Replace('\\', '/'))
+            .Order(StringComparer.Ordinal).ToArray();
 
-    private static string[] InstalledMembers(string[] lines, string owner)
+    private static string[] InstalledModules(string[] lines, string owner, Dictionary<string, string[]> modulesByLibrary)
     {
-        string? marker = lines.FirstOrDefault(line => line.StartsWith(MembersPrefix, StringComparison.Ordinal));
-        return marker is null ? [owner] : JsonSerializer.Deserialize<string[]>(marker[MembersPrefix.Length..])
-            ?? throw new InvalidOperationException($"Invalid source library list in descriptor for '{owner}'.");
+        string? marker = lines.FirstOrDefault(IsMembershipMarker);
+        if (marker is null)
+        {
+            return modulesByLibrary[owner];
+        }
+
+        bool hasModules = marker.StartsWith(ModulesPrefix, StringComparison.Ordinal);
+        string prefix = hasModules ? ModulesPrefix : LibrariesPrefix;
+        string[] members = JsonSerializer.Deserialize<string[]>(marker[prefix.Length..])
+            ?? throw new InvalidOperationException($"Invalid source list in descriptor for '{owner}'.");
+        if (hasModules)
+        {
+            return members;
+        }
+
+        // Existing library-level descriptors included every module of each named library.
+        return members.SelectMany(key => modulesByLibrary.GetValueOrDefault(key, [key]))
+            .Order(StringComparer.Ordinal).ToArray();
     }
 
     public static List<NativeLibrary> FindLayoutConflicts(GodotProject project, List<NativeLibrary> libraries,
         List<NativeProduct> deployment, BuildTarget target)
     {
-        var active = deployment.ToDictionary(product => product.Owner);
+        var modulesByLibrary = libraries.ToDictionary(library => SourceKey(project, library),
+            library => ModuleKeys(project, library.Modules), StringComparer.Ordinal);
+        var active = deployment.ToDictionary(product => product.Owner, product => ModuleKeys(project, product.Modules));
         var conflicts = new List<NativeLibrary>();
         var affected = new HashSet<string>(StringComparer.Ordinal);
         foreach (var library in libraries.Where(library => File.Exists(library.Manifest)))
         {
             string owner = SourceKey(project, library);
             string[] previous = File.ReadAllLines(library.Manifest);
-            string[] members = InstalledMembers(previous, owner);
-            if (active.TryGetValue(library, out var next) && members.SequenceEqual(Members(project, next)))
+            string[] members = InstalledModules(previous, owner, modulesByLibrary);
+            if (active.TryGetValue(library, out var next) && members.SequenceEqual(next))
             {
                 continue;
             }
@@ -60,14 +83,14 @@ internal static class ExtensionManifest
             Console.Error.WriteLine($"Warning: {target.Feature} changes the extension group for '{library.Manifest}' "
                 + $"({string.Join(", ", members)}; mappings: {string.Join(", ", LibraryTargets(previous).Select(t => t.Feature))}).");
         }
-        foreach (var product in deployment.Where(product => Members(project, product).Any(affected.Contains)))
+        foreach (var product in deployment.Where(product => active[product.Owner].Any(affected.Contains)))
         {
             if (File.Exists(product.Owner.Manifest) && !conflicts.Contains(product.Owner))
             {
                 conflicts.Add(product.Owner);
             }
             Console.Error.WriteLine($"Warning: after a successful build '{product.Owner.Manifest}' will contain only "
-                + $"{target.Feature} for {string.Join(", ", Members(project, product))}.");
+                + $"{target.Feature} for {string.Join(", ", active[product.Owner])}.");
         }
         return conflicts;
     }
@@ -110,11 +133,8 @@ internal static class ExtensionManifest
             var lines = !reset && previous.Contains($"entry_symbol = \"{library.Symbol}\"") && previous.Contains(minimum)
                 ? previous.ToList() : EmptyDescriptor(library.Symbol, minimum);
             lines[0] = Signature;
-            lines.RemoveAll(line => line.StartsWith(MembersPrefix, StringComparison.Ordinal));
-            if (product.Members.Length > 1)
-            {
-                lines.Insert(1, MembersPrefix + JsonSerializer.Serialize(Members(project, product)));
-            }
+            lines.RemoveAll(IsMembershipMarker);
+            lines.Insert(1, ModulesPrefix + JsonSerializer.Serialize(ModuleKeys(project, product.Modules)));
             SetMapping(lines, "[libraries]", target.Feature, LibraryValue(binaryFolder, library.BinaryName(target)));
             string resourceFolder = "res://" + Path.GetRelativePath(project.Root, folder).Replace('\\', '/') + "/";
             SetRuntimeMapping(changes, lines, runtimeFiles[product], folder, resourceFolder, target);
@@ -250,7 +270,7 @@ internal static class ExtensionManifest
         SetMapping(lines, "[dependencies]", target.Feature, null);
         QueueUnusedFiles(changes, project, library, previous, lines, [target]);
         var minimum = lines.FirstOrDefault(line => line.StartsWith("compatibility_minimum = ", StringComparison.Ordinal));
-        if (minimum is not null && lines.Where(line => !line.StartsWith(MembersPrefix, StringComparison.Ordinal)).SequenceEqual(EmptyDescriptor(entrySymbol, minimum)))
+        if (minimum is not null && lines.Where(line => !IsMembershipMarker(line)).SequenceEqual(EmptyDescriptor(entrySymbol, minimum)))
         {
             changes.Delete(manifest);
         }

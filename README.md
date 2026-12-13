@@ -78,11 +78,19 @@ Use `generate --ide cmake` for a CMake project. You can generate inputs for anot
 
 ### Modules and addons
 
-Game modules live in `Source/<Module>/` and addon modules in `addons/<addon>/Source/<Module>/`. Module directory names must be unique across the project, ignoring case. Declare module names in `PublicDependencies` or `PrivateDependencies` in `<Module>.Build.cs`. The tool resolves those rules per platform and configuration and compiles each library with its transitive source-library dependencies. Public and private dependencies retain their existing header visibility.
+Game modules live in `Source/<Module>/` and addon modules in `addons/<addon>/Source/<Module>/`. Module directory names must be unique across the project, ignoring case. Declare dependencies by module name in `PublicDependencies` or `PrivateDependencies` in `<Module>.Build.cs`. For each platform and configuration, the tool follows both kinds of dependency from module to module.
 
-For example, if a module in B declares `PrivateDependencies.Add("Actors")` and A owns `Actors`, the build stages A's independently usable binary, descriptor and runtime files under the target directory in `.build/stage/<API>/`. It deploys the combined A+B binary under `addons/B/Binaries/<platform>/`. The project loads a single descriptor, `addons/B/B.gdextension`, and registers base classes before derived classes. To use A on its own, copy its staged package into another project.
+Each addon's standalone package includes its own modules and their direct and transitive dependencies. To use it in another project, copy the package containing the binary, descriptor and runtime files from the target directory under `.build/stage/<API>/`. In the current project, the tool groups connected modules so Godot loads each module exactly once. Each group has one descriptor and a shared library under `Binaries/<platform>/` relative to that descriptor.
 
-Consumers sharing a dependency deploy as one group. The game hosts the group when it participates. Otherwise the first top-level consumer in ordinal name order hosts it. Targets can have different dependencies. When group membership changes, the build warns about the affected descriptors and replaces their mappings with the current target after a successful build. Targets with the same grouping keep their mappings together.
+For example, addon A owns `A1` and `A2`, B owns `B1`, and C owns `C1`. If `B1` declares `PrivateDependencies.Add("A1")` and `A2` depends on `C1`, the build produces the following layout.
+
+| Addon | Modules in the standalone package | Modules loaded by the project |
+| --- | --- | --- |
+| A | A1, A2, C1 | A2, C1 via `addons/A/A.gdextension` |
+| B | B1, A1 | B1, A1 via `addons/B/B.gdextension` |
+| C | C1 | C1 loads with A |
+
+If `A2` also depends on `A1`, the two groups share `A1` and deploy as one binary with one descriptor. The game hosts a group whenever it participates. Otherwise, the tool selects the first top-level consumer by addon name in ordinal order. If the grouping changes across platforms or configurations, the build warns about the affected descriptors. After a successful build, only the current target's mappings remain for the affected groups. Targets with the same grouping share a descriptor and keep their mappings together.
 
 - In the game, `Gameplay` declares a private dependency on `GameData` to call its save API. Only `GameData` configures SQLite. [Gameplay rules](examples/NativeDemo/Source/Gameplay/Gameplay.Build.cs) · [GameData rules](examples/NativeDemo/Source/GameData/GameData.Build.cs)
 - In the addon, `DemoLabel` depends on `LabelStyle` for its display text. A dependency exposes the module's `Public/` headers. Public dependencies propagate to consumers, while private dependencies apply to the declaring module. [DemoLabel rules](examples/NativeDemo/addons/demo_label/Source/DemoLabel/DemoLabel.Build.cs)

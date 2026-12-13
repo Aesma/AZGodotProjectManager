@@ -80,11 +80,19 @@ dotnet ../../AZGodotBuildTool/bin/Debug/net10.0/AZGodotBuildTool.dll generate --
 
 NativeDemo 的 Gameplay 模块使用 C# 反射生成器。构建示例前先安装主机 LLVM/libclang，或将 `AZREFLECT_LIBCLANG` 指向相应的动态库。游戏和 addon 均可使用 `GD_CLASS`、`GD_STRUCT` 及外部处理器。[反射标记、Inspector 行为与接入示例](AZGodotHeaderTool/README.md)
 
-游戏模块位于 `Source/<Module>/`，插件模块位于 `addons/<addon>/Source/<Module>/`。模块目录名在整个项目内必须唯一，比较时忽略大小写。在 `<Module>.Build.cs` 中用 `PublicDependencies` 或 `PrivateDependencies` 引用模块名。构建工具按当前平台和配置解析依赖，自动将来源库及其传递依赖合编，公共头文件的传递仍由依赖的可见性决定。
+游戏模块位于 `Source/<Module>/`，插件模块位于 `addons/<addon>/Source/<Module>/`。模块目录名在整个项目内必须唯一，比较时忽略大小写。在 `<Module>.Build.cs` 中用 `PublicDependencies` 或 `PrivateDependencies` 引用模块名。构建工具按当前平台和配置，逐个模块解析这两种依赖。
 
-例如，B 的模块声明 `PrivateDependencies.Add("Actors")`，而 `Actors` 属于 A。构建会在 `.build/stage/<API>/` 对应平台和配置的目录中保留可独立复制的 A 库、清单和运行时依赖，并将 A+B 的动态库部署在 `addons/B/Binaries/<平台目录>/`。项目只加载 `addons/B/B.gdextension`，其中的自定义类按父类优先顺序注册。独立使用 A 时，将暂存的 A 包复制到另一个项目即可。
+每个插件的独立包包含它自己的全部模块及其直接和间接依赖。要在另一个项目中使用该插件，可从 `.build/stage/<API>/` 对应平台和配置的目录中复制包含动态库、清单和运行时文件的独立包。部署到当前项目时，工具会按模块之间的依赖关系分组，保证每个模块只加载一次。每组使用一份清单，动态库位于清单所在目录下的 `Binaries/<平台目录>/`。
 
-多个插件共用同一个依赖时，同一组源码在项目里由一份清单加载。项目本体参与时由本体承载，否则从最上层使用方中按名称的 `Ordinal` 顺序选择。各目标可声明不同依赖。若分组变化，工具在编译时列出受影响的清单，构建成功后只保留该组本次目标的映射；分组相同时，各目标映射共存。
+例如，插件 A 有模块 `A1` 和 `A2`，B 有 `B1`，C 有 `C1`。假设 `B1` 声明了 `PrivateDependencies.Add("A1")`，而 `A2` 依赖 `C1`，构建结果如下。
+
+| 插件 | 独立包包含的模块 | 当前项目加载的模块 |
+| --- | --- | --- |
+| A | A1、A2、C1 | 通过 `addons/A/A.gdextension` 加载 A2、C1 |
+| B | B1、A1 | 通过 `addons/B/B.gdextension` 加载 B1、A1 |
+| C | C1 | C1 随 A 一起加载 |
+
+如果 `A2` 还依赖 `A1`，两组就会共用 `A1`，工具会将它们合编成一个动态库，只部署一份清单。项目本体参与时由本体承载该组，否则从最上层使用方中按插件名的 `Ordinal` 顺序选择第一个。不同平台或配置的分组发生变化时，工具会在编译时警告并列出受影响的清单。构建成功后，受影响的组只保留本次目标的映射。分组相同时，各目标映射在同一份清单中共存。
 
 - 游戏的 `Gameplay` 私有依赖 `GameData`，用它提供的接口读取存档数据。SQLite 的配置集中在 `GameData` 中。[Gameplay 构建规则](examples/NativeDemo/Source/Gameplay/Gameplay.Build.cs) · [GameData 构建规则](examples/NativeDemo/Source/GameData/GameData.Build.cs)
 - addon 的 `DemoLabel` 依赖 `LabelStyle` 来获取显示文字。依赖方可以使用模块 `Public/` 中的头文件。公共依赖会传递给下游模块，私有依赖仅用于编译声明它的模块。[DemoLabel 构建规则](examples/NativeDemo/addons/demo_label/Source/DemoLabel/DemoLabel.Build.cs)

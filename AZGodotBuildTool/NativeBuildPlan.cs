@@ -1,8 +1,7 @@
 namespace AZGodotBuildTool;
 
-internal sealed record NativeProduct(NativeLibrary Owner, string TargetName, NativeLibrary[] Members)
+internal sealed record NativeProduct(NativeLibrary Owner, string TargetName, NativeModule[] Modules)
 {
-    public IEnumerable<NativeModule> Modules => Members.SelectMany(library => library.Modules);
     public string RegistrationFile(GodotProject project, BuildTarget target) =>
         Path.Combine(target.ConfigPath(Path.Combine(project.BuildDirectory, "generated")), TargetName, "register_types.cpp");
 }
@@ -12,71 +11,30 @@ internal sealed record NativeBuildPlan(List<NativeProduct> Products, List<Native
     public static NativeBuildPlan Create(GodotProject project, List<NativeLibrary> libraries, BuildTarget target)
     {
         ModuleRulesLoader.Load(project, libraries, target);
-        var owners = new Dictionary<string, NativeLibrary>(StringComparer.OrdinalIgnoreCase);
-        foreach (var library in libraries)
-        {
-            foreach (var module in library.Modules)
-            {
-                owners.Add(module.Name, library);
-            }
-        }
+        var modules = libraries.SelectMany(library => library.Modules).ToDictionary(m => m.Name, StringComparer.OrdinalIgnoreCase);
+        var dependencies = modules.Values.ToDictionary(module => module, module => module.Rules.PublicDependencies
+            .Concat(module.Rules.PrivateDependencies).Select(name => modules[name]).ToHashSet());
+        var closures = modules.Values.ToDictionary(module => module, module => Reachable(module, dependencies));
 
-        var dependencies = libraries.ToDictionary(library => library, library => library.Modules
-            .SelectMany(module => module.Rules.PublicDependencies.Concat(module.Rules.PrivateDependencies))
-            .Select(name => owners[name]).Where(owner => owner != library).ToHashSet());
-        var neighbors = dependencies.ToDictionary(pair => pair.Key, pair => pair.Value.ToHashSet());
-        foreach (var (library, required) in dependencies)
-        {
-            foreach (var dependency in required)
-            {
-                neighbors[dependency].Add(library);
-            }
-        }
-
+        // Standalone packages follow outgoing dependencies only, starting from every module of the owner.
         var products = new List<NativeProduct>();
         var standalone = new Dictionary<NativeLibrary, NativeProduct>();
         foreach (var library in libraries)
         {
-            string id = StandaloneName(library, libraries);
-            var product = new NativeProduct(library, id, Reachable(library, dependencies));
+            var required = library.Modules.SelectMany(module => closures[module]).Distinct();
+            var product = new NativeProduct(library, StandaloneName(library, libraries), Ordered(required));
             products.Add(product);
             standalone.Add(library, product);
         }
 
-        // Members of a dependency cycle have the same transitive closure. Only an incoming
-        // edge from outside that cycle makes those libraries dependencies of another consumer.
-        var consumed = new HashSet<NativeLibrary>();
-        foreach (var (library, required) in dependencies)
-        {
-            foreach (var dependency in required)
-            {
-                if (!standalone[dependency].Members.Contains(library))
-                {
-                    consumed.UnionWith(standalone[dependency].Members);
-                }
-            }
-        }
-
         var deployment = new List<NativeProduct>();
-        var assigned = new HashSet<NativeLibrary>();
-        foreach (var library in libraries)
+        foreach (var (owner, group) in DeploymentGroups(libraries, dependencies, closures))
         {
-            if (assigned.Contains(library))
-            {
-                continue;
-            }
-            var group = Reachable(library, neighbors);
-            assigned.UnionWith(group);
-            // Prefer the game, then a top-level consumer. A dependency cycle has no preferred member.
-            var owner = group.OrderBy(member => member.IsAddon)
-                .ThenBy(consumed.Contains)
-                .ThenBy(member => member.Name, StringComparer.Ordinal).First();
             var active = standalone[owner];
-            if (active.Members.Length != group.Length)
+            if (!group.SetEquals(active.Modules))
             {
-                // Multiple consumers share a dependency. Keep the owner's standalone product as well.
-                string id = active.TargetName + ".merged";
-                active = new NativeProduct(owner, id, group);
+                // An owner can deploy a subset of its own modules, or additional modules from another consumer.
+                active = new NativeProduct(owner, active.TargetName + ".merged", Ordered(group));
                 products.Add(active);
             }
             deployment.Add(active);
@@ -84,15 +42,71 @@ internal sealed record NativeBuildPlan(List<NativeProduct> Products, List<Native
         return new(products, deployment);
     }
 
+    private static Dictionary<NativeLibrary, HashSet<NativeModule>> DeploymentGroups(
+        List<NativeLibrary> libraries, Dictionary<NativeModule, HashSet<NativeModule>> dependencies,
+        Dictionary<NativeModule, HashSet<NativeModule>> closures)
+    {
+        var owners = new Dictionary<NativeModule, NativeLibrary>();
+        foreach (var library in libraries)
+        {
+            foreach (var module in library.Modules)
+            {
+                owners.Add(module, library);
+            }
+        }
+
+        // Follow both directions for deployment so all consumers of a shared module register it once.
+        var neighbors = dependencies.ToDictionary(pair => pair.Key, pair => pair.Value.ToHashSet());
+        var consumed = new HashSet<NativeModule>();
+        foreach (var (module, required) in dependencies)
+        {
+            foreach (var dependency in required)
+            {
+                neighbors[dependency].Add(module);
+                // Modules in a cycle are peers. Only a consumer outside the cycle outranks them.
+                if (!consumed.Contains(dependency) && !closures[dependency].Contains(module))
+                {
+                    consumed.UnionWith(closures[dependency]);
+                }
+            }
+        }
+
+        var groups = new Dictionary<NativeLibrary, HashSet<NativeModule>>();
+        var assigned = new HashSet<NativeModule>();
+        foreach (var module in dependencies.Keys)
+        {
+            if (assigned.Contains(module))
+            {
+                continue;
+            }
+            var component = Reachable(module, neighbors);
+            assigned.UnionWith(component);
+            var host = component.OrderBy(member => owners[member].IsAddon)
+                .ThenBy(consumed.Contains)
+                .ThenBy(member => owners[member].Name, StringComparer.Ordinal).First();
+            var owner = owners[host];
+            // Independent components with the same host share its single .gdextension file.
+            if (!groups.TryAdd(owner, component))
+            {
+                groups[owner].UnionWith(component);
+            }
+        }
+        return groups;
+    }
+
     // A game and an addon can share a directory name. Keep their internal targets distinct.
     internal static string StandaloneName(NativeLibrary library, IReadOnlyList<NativeLibrary> libraries) =>
         libraries.Any(other => other != library && other.Name.Equals(library.Name, StringComparison.OrdinalIgnoreCase))
             ? library.Name + (library.IsAddon ? ".addon" : ".project") : library.Name;
 
-    private static NativeLibrary[] Reachable(NativeLibrary root, Dictionary<NativeLibrary, HashSet<NativeLibrary>> edges)
+    private static NativeModule[] Ordered(IEnumerable<NativeModule> modules) =>
+        modules.OrderBy(module => module.Name, StringComparer.Ordinal).ToArray();
+
+    private static HashSet<NativeModule> Reachable(NativeModule root,
+        Dictionary<NativeModule, HashSet<NativeModule>> edges)
     {
-        var found = new HashSet<NativeLibrary> { root };
-        var pending = new Stack<NativeLibrary>();
+        var found = new HashSet<NativeModule> { root };
+        var pending = new Stack<NativeModule>();
         pending.Push(root);
         while (pending.TryPop(out var next))
         {
@@ -104,6 +118,6 @@ internal sealed record NativeBuildPlan(List<NativeProduct> Products, List<Native
                 }
             }
         }
-        return found.OrderBy(library => library.Name, StringComparer.Ordinal).ThenBy(library => library.IsAddon).ToArray();
+        return found;
     }
 }

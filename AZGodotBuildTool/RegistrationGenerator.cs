@@ -6,7 +6,7 @@ namespace AZGodotBuildTool;
 internal static class RegistrationGenerator
 {
     private sealed record RegisteredClass(string Name, string QualifiedName, string Parent,
-        string Header, int Line, NativeLibrary Library)
+        string Header, int Line, NativeModule Module)
     {
         public string Location => $"{Header}({Line})";
     }
@@ -29,9 +29,9 @@ internal static class RegistrationGenerator
         var all = new Dictionary<string, RegisteredClass>(StringComparer.Ordinal);
         foreach (var library in libraries)
         {
-            foreach (var source in library.Sources)
+            foreach (var module in library.Modules)
             {
-                var localClass = ReadClasses(library, source).FirstOrDefault();
+                var localClass = module.Sources.SelectMany(source => ReadClasses(module, source)).FirstOrDefault();
                 if (localClass is not null)
                 {
                     throw new InvalidOperationException(
@@ -50,7 +50,7 @@ internal static class RegistrationGenerator
                     {
                         module.ReflectedHeaders.Add(header);
                     }
-                    foreach (var type in ReadClasses(library, header, contents))
+                    foreach (var type in ReadClasses(module, header, contents))
                     {
                         owned.Add(type);
                         if (!all.TryAdd(type.Name, type))
@@ -66,7 +66,7 @@ internal static class RegistrationGenerator
 
         foreach (var product in plan.Products)
         {
-            var members = product.Members.ToHashSet();
+            var modules = product.Modules.ToHashSet();
             var ordered = new List<RegisteredClass>();
             var visiting = new HashSet<string>();
             var done = new HashSet<string>();
@@ -82,7 +82,7 @@ internal static class RegistrationGenerator
                 }
                 if (all.TryGetValue(type.Parent, out var parent))
                 {
-                    if (!members.Contains(parent.Library))
+                    if (!modules.Contains(parent.Module))
                     {
                         throw new InvalidOperationException(
                             $"{type.Location}: base '{type.Parent}' is outside '{product.TargetName}'; declare its module dependency.");
@@ -94,7 +94,7 @@ internal static class RegistrationGenerator
                 ordered.Add(type);
             }
 
-            foreach (var type in all.Values.Where(t => members.Contains(t.Library)))
+            foreach (var type in all.Values.Where(t => modules.Contains(t.Module)))
             {
                 Visit(type);
             }
@@ -102,7 +102,7 @@ internal static class RegistrationGenerator
         }
     }
 
-    private static IEnumerable<RegisteredClass> ReadClasses(NativeLibrary library, string path, string? contents = null)
+    private static IEnumerable<RegisteredClass> ReadClasses(NativeModule module, string path, string? contents = null)
     {
         var text = contents ?? File.ReadAllText(path);
         if (!text.Contains("GDCLASS", StringComparison.Ordinal))
@@ -159,7 +159,7 @@ internal static class RegistrationGenerator
                 string name = args.Groups["name"].Value;
                 string parent = Regex.Replace(args.Groups["parent"].Value, @"\s+", "").Split("::")[^1];
                 string qualified = string.Join("::", namespaces.Reverse().Where(n => n.Length != 0).Append(name));
-                yield return new(name, "::" + qualified, parent, path, line, library);
+                yield return new(name, "::" + qualified, parent, path, line, module);
             }
         }
     }
