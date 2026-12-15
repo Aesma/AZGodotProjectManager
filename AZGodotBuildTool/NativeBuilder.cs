@@ -264,6 +264,7 @@ internal static class NativeBuilder
 
     public static void WriteIfChanged(string path, string contents)
     {
+        contents = contents.Replace("\r\n", "\n").Replace('\r', '\n').Replace("\n", "\r\n");
         if (File.Exists(path) && File.ReadAllText(path) == contents)
         {
             return;

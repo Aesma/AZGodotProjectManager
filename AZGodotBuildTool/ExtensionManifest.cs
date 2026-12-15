@@ -469,7 +469,7 @@ internal static class ExtensionManifest
         }
 
         public void Write(string path, IEnumerable<string> lines) =>
-            files[Path.GetFullPath(path)] = new(Text: string.Join(Environment.NewLine, lines) + Environment.NewLine);
+            files[Path.GetFullPath(path)] = new(Text: string.Join("\r\n", lines) + "\r\n");
 
         public void Delete(string path) => files.TryAdd(Path.GetFullPath(path), new());
 
