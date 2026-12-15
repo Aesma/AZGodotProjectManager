@@ -13,11 +13,6 @@ internal sealed record NativeLibrary(string Name, string Destination, bool IsAdd
 
     public string Symbol => $"{Name}_init";
     public string Manifest => Path.Combine(Destination, Name + ".gdextension");
-    public static string BinaryFolder(BuildTarget target)
-    {
-        string platform = target.Platform == DesktopPlatform.Windows && target.Architecture == "x86_64"
-            ? "Win64" : target.Key;
-        return "Binaries/" + platform;
-    }
+    public static string BinaryFolder(BuildTarget target) => BuildPaths.BinaryFolder(target);
     public string BinaryName(BuildTarget target) => Name + target.Suffix;
 }

@@ -6,12 +6,6 @@ namespace AZGodotBuildTool;
 
 internal static class NativeBuilder
 {
-    public static string StageDirectory(GodotProject project, BuildTarget target) =>
-        target.ConfigPath(Path.Combine(project.BuildDirectory, "stage", project.ApiVersion));
-
-    public static string StagedBinary(GodotProject project, NativeProduct product, BuildTarget target) =>
-        Path.Combine(StageDirectory(project, target), product.TargetName, product.Owner.BinaryName(target));
-
     public static void Build(GodotProject project, List<NativeProduct> products, string godotCppSourceDir, BuildTarget target)
     {
         var build = Configure(project, products, godotCppSourceDir, target);
@@ -21,7 +15,7 @@ internal static class NativeBuilder
 
     public static void Clean(GodotProject project, BuildTarget target)
     {
-        var build = BuildDirectory(project, target);
+        var build = BuildPaths.NativeDirectory(project, target);
         // Let the backend remove its own products, including those from older AZGodotBuildTool builds.
         if ((File.Exists(Path.Combine(build, "AZGodotBuildTool-configured.sha256")) ||
              File.Exists(Path.Combine(build, "azbuild-configured.sha256"))) &&
@@ -59,9 +53,6 @@ internal static class NativeBuilder
         }
     }
 
-    private static string BuildDirectory(GodotProject project, BuildTarget target) =>
-        target.ConfigPath(Path.Combine(project.BuildDirectory, "native", project.ApiVersion));
-
     private static void GenerateHeaders(GodotProject project, BuildTarget target, string build)
     {
         RunCMake(project.Root, "--build", build, "--config", target.Configuration, "--target", "generate_bindings");
@@ -72,7 +63,8 @@ internal static class NativeBuilder
 
     private static string WriteProject(GodotProject project, List<NativeProduct> products, string godotCppSourceDir, BuildTarget target)
     {
-        var source = target.ConfigPath(Path.Combine(project.BuildDirectory, "cmake"));
+        var source = BuildPaths.CMakeDirectory(project, target);
+        var platform = BuildPlatform.Get(target.Platform);
         string config = target.Configuration;
         var cmake = new StringBuilder();
         string rootPath = Path.GetRelativePath(source, project.Root).Replace('\\', '/');
@@ -96,7 +88,7 @@ internal static class NativeBuilder
             _ => "CMAKE_SYSTEM_NAME STREQUAL \"Darwin\""
         };
         cmake.AppendLine($"if(NOT ({toolchain}))\n    message(FATAL_ERROR \"This project targets {target.Key}. Select its native toolchain.\")\nendif()");
-        if (target.Platform == DesktopPlatform.Windows)
+        if (platform.UseStaticCrt)
         {
             cmake.AppendLine("set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreaded)");
         }
@@ -152,14 +144,13 @@ internal static class NativeBuilder
                     }
                 }
             }
-            var binary = StagedBinary(project, product, target);
+            var binary = BuildPaths.StagedBinary(project, product, target);
             var stage = ProjectPath(Path.GetDirectoryName(binary)!);
             var suffix = config.ToUpperInvariant();
             cmake.AppendLine($"set_target_properties({id} PROPERTIES");
             cmake.AppendLine("    PREFIX \"\"");
-            if (target.Platform != DesktopPlatform.Windows)
+            if (platform.RuntimeSearchPath is string rpath)
             {
-                string rpath = target.Platform == DesktopPlatform.MacOS ? "@loader_path;@executable_path/../Frameworks" : "$ORIGIN";
                 cmake.AppendLine($"    BUILD_WITH_INSTALL_RPATH TRUE INSTALL_RPATH \"{rpath}\"");
             }
             cmake.AppendLine($"    OUTPUT_NAME {Quote(Path.GetFileNameWithoutExtension(binary))}");
@@ -177,12 +168,12 @@ internal static class NativeBuilder
                 """);
             }
         }
-        WriteIfChanged(Path.Combine(source, "CMakeLists.txt"), cmake.ToString());
+        FileUtilities.WriteIfChanged(Path.Combine(source, "CMakeLists.txt"), cmake.ToString());
         return source;
 
         string ProjectPath(string path)
         {
-            if (OperatingSystem.IsWindows() && target.Platform != DesktopPlatform.Windows && path.StartsWith('/'))
+            if (BuildHostPlatform.Current.Platform == DesktopPlatform.Windows && target.Platform != DesktopPlatform.Windows && path.StartsWith('/'))
             {
                 return Quote(path);
             }
@@ -216,7 +207,7 @@ internal static class NativeBuilder
 
     private static string ConfigureTree(GodotProject project, string source, BuildTarget target)
     {
-        var build = BuildDirectory(project, target);
+        var build = BuildPaths.NativeDirectory(project, target);
         var definition = File.ReadAllText(Path.Combine(source, "CMakeLists.txt"));
         // Configure before MSBuild opens the solution when source files or whole targets change.
         // Commit the fingerprint only after CMake succeeds so a failed configure is retried.
@@ -227,7 +218,7 @@ internal static class NativeBuilder
         {
             var generator = target.Platform == DesktopPlatform.Windows ? new[] { "-A", "x64" } : ["-G", "Ninja"];
             RunCMake(project.Root, ["-S", source, "-B", build, .. generator, $"-DAZGODOTBUILDTOOL_GODOT_CPP={project.GodotCppSourceDir}"]);
-            WriteIfChanged(stamp, fingerprint);
+            FileUtilities.WriteIfChanged(stamp, fingerprint);
         }
         return build;
     }
@@ -259,26 +250,6 @@ internal static class NativeBuilder
         if (process.ExitCode != 0)
         {
             throw new InvalidOperationException($"cmake {args[0]} failed with exit code {process.ExitCode}.");
-        }
-    }
-
-    public static void WriteIfChanged(string path, string contents)
-    {
-        contents = contents.Replace("\r\n", "\n").Replace('\r', '\n').Replace("\n", "\r\n");
-        if (File.Exists(path) && File.ReadAllText(path) == contents)
-        {
-            return;
-        }
-        Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        var temporary = path + "." + Guid.NewGuid().ToString("N") + ".tmp";
-        try
-        {
-            File.WriteAllText(temporary, contents);
-            File.Move(temporary, path, true);
-        }
-        finally
-        {
-            File.Delete(temporary);
         }
     }
 }

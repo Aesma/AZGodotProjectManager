@@ -105,7 +105,7 @@ internal static class ExtensionManifest
         {
             var files = RuntimeFiles(product, target);
             runtimeFiles.Add(product, files);
-            string stage = Path.GetDirectoryName(NativeBuilder.StagedBinary(project, product, target))!;
+            string stage = Path.GetDirectoryName(BuildPaths.StagedBinary(project, product, target))!;
             string manifest = Path.Combine(stage, product.Owner.Name + ".gdextension");
             var lines = EmptyDescriptor(product.Owner.Symbol, $"compatibility_minimum = \"{project.ApiVersion}\"");
             SetMapping(lines, "[libraries]", target.Feature, $"\"./{product.Owner.BinaryName(target)}\"");
@@ -126,7 +126,7 @@ internal static class ExtensionManifest
             var library = product.Owner;
             string binaryFolder = NativeLibrary.BinaryFolder(target);
             string folder = Path.Combine(library.Destination, binaryFolder);
-            changes.Copy(NativeBuilder.StagedBinary(project, product, target), Path.Combine(folder, library.BinaryName(target)));
+            changes.Copy(BuildPaths.StagedBinary(project, product, target), Path.Combine(folder, library.BinaryName(target)));
             string[] previous = File.Exists(library.Manifest) ? File.ReadAllLines(library.Manifest) : [];
             string minimum = $"compatibility_minimum = \"{project.ApiVersion}\"";
             bool reset = conflicts.Contains(library);
@@ -141,7 +141,7 @@ internal static class ExtensionManifest
             changes.Write(library.Manifest, lines);
             QueueUnusedFiles(changes, project, library, previous, lines, reset ? LibraryTargets(previous) : [target]);
         }
-        string stageRoot = NativeBuilder.StageDirectory(project, target);
+        string stageRoot = BuildPaths.StageDirectory(project, target);
         var staged = plan.Products.Select(product => product.TargetName).ToHashSet(StringComparer.Ordinal);
         foreach (var directory in Directory.EnumerateDirectories(stageRoot))
         {
@@ -211,7 +211,7 @@ internal static class ExtensionManifest
     {
         // Staged outputs can outlive the source modules of an addon that is now prebuilt.
         // Deployed names are shared by APIs. The last deployed binary may belong to an earlier project version.
-        var stageRoot = Path.Combine(project.BuildDirectory, "stage");
+        var stageRoot = BuildPaths.StageRoot(project);
         if (!Directory.Exists(stageRoot))
         {
             return;
@@ -295,8 +295,7 @@ internal static class ExtensionManifest
         {
             return null;
         }
-        string legacy = target.Platform == DesktopPlatform.Windows && target.Architecture == "x86_64"
-            ? "bin" : "bin/" + target.Key;
+        string legacy = BuildPaths.LegacyAddonFolder(target);
         return lines.Contains(LibraryMapping(library, target, legacy)) ? legacy : null;
     }
 
@@ -507,7 +506,7 @@ internal static class ExtensionManifest
                     }
                     else if (change.Text is not null)
                     {
-                        NativeBuilder.WriteIfChanged(path, change.Text);
+                        FileUtilities.WriteIfChanged(path, change.Text);
                     }
                     else
                     {

@@ -19,7 +19,7 @@ internal static class VisualStudioProjectGenerator
     {
         var name = Path.GetFileName(project.Root);
         var solution = Path.Combine(project.Root, name + ".AZGodotBuildTool.sln");
-        var folder = Path.Combine(project.BuildDirectory, "ide");
+        var folder = BuildPaths.IdeDirectory(project);
         // An empty project can generate its solution before the first source file exists.
         var projects = libraries.Count > 0 ? libraries : [NativeLibrary.FromDirectory(project.Root, false)];
         var names = projects.ToDictionary(library => library, library => NativeBuildPlan.StandaloneName(library, projects));
@@ -68,7 +68,7 @@ internal static class VisualStudioProjectGenerator
         }
         foreach (var (path, content) in files)
         {
-            NativeBuilder.WriteIfChanged(path, content);
+            FileUtilities.WriteIfChanged(path, content);
         }
         Console.WriteLine($"Solution: {solution}");
     }

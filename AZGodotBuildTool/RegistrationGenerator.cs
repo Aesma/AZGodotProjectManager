@@ -164,7 +164,7 @@ internal static class RegistrationGenerator
             return;
         }
         // Compile each class registration with its declaring module's private definitions.
-        string folder = Path.Combine(target.ConfigPath(Path.Combine(project.BuildDirectory, "generated")), ".modules", module.Name);
+        string folder = Path.Combine(BuildPaths.GeneratedDirectory(project, target), ".modules", module.Name);
         module.RegistrationSource = Path.Combine(folder, "classes.cpp");
         var unit = new StringBuilder("#include <godot_cpp/core/class_db.hpp>\n");
         foreach (var header in owned.Select(c => c.Header).Distinct())
@@ -176,7 +176,7 @@ internal static class RegistrationGenerator
         {
             unit.AppendLine($"void az_register_{type.Name}() {{ GDREGISTER_CLASS({type.QualifiedName}); }}");
         }
-        NativeBuilder.WriteIfChanged(module.RegistrationSource, unit.ToString());
+        FileUtilities.WriteIfChanged(module.RegistrationSource, unit.ToString());
     }
 
     private static void WriteRegistration(GodotProject project, BuildTarget target, NativeProduct product, List<RegisteredClass> classes)
@@ -212,6 +212,6 @@ internal static class RegistrationGenerator
                 return init.init();
             }
             """);
-        NativeBuilder.WriteIfChanged(product.RegistrationFile(project, target), output.ToString());
+        FileUtilities.WriteIfChanged(product.RegistrationFile(project, target), output.ToString());
     }
 }

@@ -14,7 +14,7 @@ internal sealed class NativeModule(string root)
     public string ResolvePath(string path)
     {
         // A Unix SDK path in a target rule must stay a Unix path when generating on Windows.
-        if (OperatingSystem.IsWindows() && path.StartsWith('/') && Rules.Target.Platform != DesktopPlatform.Windows)
+        if (BuildHostPlatform.Current.Platform == DesktopPlatform.Windows && path.StartsWith('/') && Rules.Target.Platform != DesktopPlatform.Windows)
         {
             return path;
         }

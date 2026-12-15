@@ -39,7 +39,7 @@ internal static class Program
                 throw new InvalidOperationException(
                     $"Use generate --ide cmake for {target.Key} on this host; build or clean on {target.Key}.");
             }
-            if (ide == "vs" && target.Platform != DesktopPlatform.Windows)
+            if (ide == "vs" && !BuildPlatform.Get(target.Platform).SupportsVisualStudio)
             {
                 throw new InvalidOperationException("--ide vs requires Windows. Use --ide cmake for this target.");
             }
@@ -108,7 +108,7 @@ internal static class Program
 
     private static (BuildTarget Target, string? Ide) ParseOptions(string[] args)
     {
-        var platform = BuildTarget.HostPlatform;
+        var platform = BuildHostPlatform.Current.Platform;
         string? arch = null, ide = null;
         string config = "Debug";
         for (int i = 1; i < args.Length; i += 2)
@@ -132,18 +132,14 @@ internal static class Program
                     throw new InvalidOperationException($"Unknown option: {args[i]} {value}. See AZGodotBuildTool --help.");
             }
         }
-        arch ??= platform == BuildTarget.HostPlatform
-            ? BuildTarget.HostArch
-            : platform == DesktopPlatform.MacOS ? "arm64" : "x86_64";
-        if (platform == DesktopPlatform.Windows && arch != "x86_64")
-        {
-            throw new InvalidOperationException("The Windows backend currently supports x64.");
-        }
+        var buildPlatform = BuildPlatform.Get(platform);
+        var target = new BuildTarget(platform, arch ?? buildPlatform.DefaultArchitecture, config);
+        buildPlatform.ValidateTarget(target);
         if (args[0] == "generate")
         {
-            ide ??= platform == DesktopPlatform.Windows && platform == BuildTarget.HostPlatform ? "vs" : "cmake";
+            ide ??= buildPlatform.DefaultIde;
         }
-        return (new BuildTarget(platform, arch, config), ide);
+        return (target, ide);
     }
 
     private static void Clean(GodotProject project, BuildTarget target)

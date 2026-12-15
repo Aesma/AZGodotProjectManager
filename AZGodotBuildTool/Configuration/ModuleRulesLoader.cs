@@ -88,7 +88,7 @@ internal static class ModuleRulesLoader
 
     private static Assembly Compile(GodotProject project, string targetName, NativeModule[] modules)
     {
-        var folder = Path.Combine(project.BuildDirectory, "rules", BuildTarget.HostPlatform.ToString(), targetName);
+        var folder = BuildPaths.RulesDirectory(project, targetName);
         string name = targetName + ".Rules";
         string path = Path.Combine(folder, name + ".csproj");
         var definition = new XElement("Project", new XAttribute("Sdk", "Microsoft.NET.Sdk"),
@@ -99,7 +99,7 @@ internal static class ModuleRulesLoader
                 new XElement("Reference", new XAttribute("Include", "AZGodotBuildTool"),
                     new XElement("HintPath", typeof(ModuleRules).Assembly.Location), new XElement("Private", "false")),
                 modules.Select(m => new XElement("Compile", new XAttribute("Include", m.RulesFile)))));
-        NativeBuilder.WriteIfChanged(path, definition.ToString());
+        FileUtilities.WriteIfChanged(path, definition.ToString());
         var info = new ProcessStartInfo("dotnet")
         {
             WorkingDirectory = folder,
