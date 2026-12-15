@@ -101,7 +101,7 @@ internal static class NativeBuilder
             cmake.AppendLine("set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreaded)");
         }
         cmake.AppendLine($"set(GODOTCPP_API_VERSION {project.ApiVersion} CACHE STRING \"\" FORCE)");
-        string template = config == "Debug" ? "template_debug" : "template_release";
+        string template = new TargetRules(target).GodotCppTarget;
         cmake.AppendLine($"set(GODOTCPP_TARGET {template} CACHE STRING \"\" FORCE)");
         if (products.Count > 0)
         {
