@@ -19,7 +19,6 @@ internal abstract class BuildPlatform(DesktopPlatform platform)
     public string DefaultArchitecture => IsHostPlatform
         ? BuildHostPlatform.Current.Architecture : DefaultCrossArchitecture;
     public virtual bool SupportsVisualStudio => false;
-    public string DefaultIde => IsHostPlatform && SupportsVisualStudio ? "vs" : "cmake";
     public abstract string BinaryExtension { get; }
     public virtual bool UseStaticCrt => false;
     public virtual string? RuntimeSearchPath => null;

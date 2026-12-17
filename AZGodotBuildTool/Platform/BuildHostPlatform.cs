@@ -18,4 +18,7 @@ internal sealed class BuildHostPlatform
         System.Runtime.InteropServices.Architecture.Arm64 => "arm64",
         var other => throw new InvalidOperationException($"Unsupported architecture: {other}")
     };
+
+    public ProjectFileFormat DefaultProjectFileFormat => Platform == DesktopPlatform.Windows
+        ? ProjectFileFormat.VisualStudio : ProjectFileFormat.CMake;
 }

@@ -5,6 +5,10 @@ internal static class Program
     private static readonly string Usage = $"""
         AZGodotBuildTool generate [--ide vs|cmake] [--platform windows|linux|macos] [--arch x64|arm64] [--config debug|release]
         AZGodotBuildTool build|clean|rebuild [--platform windows|linux|macos] [--arch x64|arm64] [--config debug|release]
+        All commands also accept -Platform=Windows|Linux|MacOS -Arch=x64|x86_64|arm64 -Config=Debug|Release.
+        generate also accepts -VisualStudio, -CMakefile and -ProjectFileFormat=VisualStudio|CMake.
+        Repeat or mix format options to generate each requested format once. Visual Studio requires native Windows.
+        Without an explicit format, generate uses Visual Studio on native Windows and CMake otherwise.
         Run from a Godot project or any of its subdirectories.
         Godot {GodotApiRange.Supported}. The C++ API follows [application] config/features in project.godot.
         Builds default to the current OS and architecture.
@@ -18,31 +22,25 @@ internal static class Program
 
     private static int Main(string[] args)
     {
-        if (args is ["--help"] or ["-h"] or ["build" or "clean" or "rebuild" or "generate", "--help"])
-        {
-            Console.WriteLine(Usage);
-            return 0;
-        }
-
-        if (args.Length % 2 != 1 || args[0] is not ("build" or "clean" or "rebuild" or "generate"))
-        {
-            Console.Error.WriteLine(Usage);
-            return 2;
-        }
-
+        string? command = args is ["build" or "clean" or "rebuild" or "generate", ..] ? args[0] : null;
+        var options = new BuildToolOptions(command);
+        var arguments = args.AsSpan(command is null ? 0 : 1);
         try
         {
-            string command = args[0];
-            var (target, ide) = ParseOptions(args);
-            if (!target.IsNative && !(command == "generate" && ide == "cmake"))
+            if (!CommandLineArguments.ApplyTo(arguments, options))
             {
-                throw new InvalidOperationException(
-                    $"Use generate --ide cmake for {target.Key} on this host; build or clean on {target.Key}.");
+                Console.Error.WriteLine(Usage);
+                return 2;
             }
-            if (ide == "vs" && !BuildPlatform.Get(target.Platform).SupportsVisualStudio)
+            if (options.Help)
             {
-                throw new InvalidOperationException("--ide vs requires Windows. Use --ide cmake for this target.");
+                Console.WriteLine(Usage);
+                return 0;
             }
+
+            var target = ParseOptions(options);
+            bool generateVs = options.Formats.Contains(ProjectFileFormat.VisualStudio);
+            bool generateCMake = options.Formats.Contains(ProjectFileFormat.CMake);
             var project = ProjectDiscovery.Find(Environment.CurrentDirectory);
             Directory.CreateDirectory(project.BuildDirectory);
             using var buildLock = new FileStream(Path.Combine(project.BuildDirectory, "build.lock"),
@@ -58,11 +56,11 @@ internal static class Program
                 ? PrebuiltAddonValidator.Validate(project, libraries, target) : 0;
             if (libraries.Count == 0)
             {
-                if (ide == "vs")
+                if (generateVs)
                 {
                     VisualStudioProjectGenerator.Generate(project, libraries, null, target);
                 }
-                else if (ide == "cmake")
+                if (generateCMake)
                 {
                     NativeBuilder.GenerateCMake(project, [], project.GodotCppSourceDir, target);
                 }
@@ -77,9 +75,15 @@ internal static class Program
             }
             string godotCppSourceDir = target.IsNative ? GetGodotCppSourceDir(project) : project.GodotCppSourceDir;
             ExtensionManifest.CheckDestinations(libraries);
-            if (ide == "vs")
+            if (generateVs)
             {
                 VisualStudioProjectGenerator.Generate(project, libraries, godotCppSourceDir, target);
+                if (generateCMake)
+                {
+                    // VS prepares both configurations, including the requested CMake project.
+                    string source = BuildPaths.CMakeDirectory(project, target);
+                    Console.WriteLine($"CMake project: {Path.Combine(source, "CMakeLists.txt")}");
+                }
                 return 0;
             }
             var plan = NativeBuildPlan.Create(project, libraries, target);
@@ -106,40 +110,30 @@ internal static class Program
         }
     }
 
-    private static (BuildTarget Target, string? Ide) ParseOptions(string[] args)
+    private static BuildTarget ParseOptions(BuildToolOptions options)
     {
-        var platform = BuildHostPlatform.Current.Platform;
-        string? arch = null, ide = null;
-        string config = "Debug";
-        for (int i = 1; i < args.Length; i += 2)
-        {
-            string value = args[i + 1].ToLowerInvariant();
-            switch (args[i])
-            {
-                case "--platform" when value is "windows" or "linux" or "macos":
-                    platform = Enum.Parse<DesktopPlatform>(value, true);
-                    break;
-                case "--arch" when value is "x64" or "x86_64" or "arm64":
-                    arch = value == "arm64" ? value : "x86_64";
-                    break;
-                case "--config" when value is "debug" or "release":
-                    config = value == "debug" ? "Debug" : "Release";
-                    break;
-                case "--ide" when args[0] == "generate" && value is ("cmake" or "vs"):
-                    ide = value;
-                    break;
-                default:
-                    throw new InvalidOperationException($"Unknown option: {args[i]} {value}. See AZGodotBuildTool --help.");
-            }
-        }
+        var platform = options.Platform ?? BuildHostPlatform.Current.Platform;
         var buildPlatform = BuildPlatform.Get(platform);
-        var target = new BuildTarget(platform, arch ?? buildPlatform.DefaultArchitecture, config);
+        var target = new BuildTarget(platform, options.Architecture ?? buildPlatform.DefaultArchitecture,
+            options.Configuration);
         buildPlatform.ValidateTarget(target);
-        if (args[0] == "generate")
+
+        var formats = options.Formats;
+        if (options.Command == "generate" && formats.Count == 0)
         {
-            ide ??= buildPlatform.DefaultIde;
+            formats.Add(target.IsNative
+                ? BuildHostPlatform.Current.DefaultProjectFileFormat : ProjectFileFormat.CMake);
         }
-        return (target, ide);
+        if (!target.IsNative && !formats.SetEquals([ProjectFileFormat.CMake]))
+        {
+            throw new InvalidOperationException(
+                $"Use generate --ide cmake for {target.Key} on this host; build or clean on {target.Key}.");
+        }
+        if (formats.Contains(ProjectFileFormat.VisualStudio) && !buildPlatform.SupportsVisualStudio)
+        {
+            throw new InvalidOperationException("--ide vs requires Windows. Use --ide cmake for this target.");
+        }
+        return target;
     }
 
     private static void Clean(GodotProject project, BuildTarget target)
