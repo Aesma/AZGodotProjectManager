@@ -23,8 +23,9 @@ internal static class RegistrationGenerator
     private static readonly Regex Arguments = new(
         @"\G\s*\(\s*(?<name>" + Identifier + @")\s*,\s*(?:::)?(?<parent>" + TypeName + @")\s*\)");
 
-    public static void Generate(GodotProject project, List<NativeLibrary> libraries, NativeBuildPlan plan, BuildTarget target)
+    public static void Generate(GodotProject project, List<NativeLibrary> libraries, NativeBuildPlan plan)
     {
+        var target = plan.Target;
         var all = new Dictionary<string, RegisteredClass>(StringComparer.Ordinal);
         foreach (var library in libraries)
         {
@@ -52,7 +53,7 @@ internal static class RegistrationGenerator
                         }
                     }
                 }
-                WriteModuleRegistration(project, target, module, owned);
+                plan.SetRegistrationSource(module, WriteModuleRegistration(project, target, module, owned));
             }
         }
 
@@ -156,16 +157,15 @@ internal static class RegistrationGenerator
         }
     }
 
-    private static void WriteModuleRegistration(GodotProject project, BuildTarget target, NativeModule module, List<RegisteredClass> owned)
+    private static string? WriteModuleRegistration(GodotProject project, BuildTarget target, NativeModule module, List<RegisteredClass> owned)
     {
-        module.RegistrationSource = null;
         if (owned.Count == 0)
         {
-            return;
+            return null;
         }
         // Compile each class registration with its declaring module's private definitions.
         string folder = Path.Combine(BuildPaths.GeneratedDirectory(project, target), ".modules", module.Name);
-        module.RegistrationSource = Path.Combine(folder, "classes.cpp");
+        string source = Path.Combine(folder, "classes.cpp");
         var unit = new StringBuilder("#include <godot_cpp/core/class_db.hpp>\n");
         foreach (var header in owned.Select(c => c.Header).Distinct())
         {
@@ -176,7 +176,8 @@ internal static class RegistrationGenerator
         {
             unit.AppendLine($"void az_register_{type.Name}() {{ GDREGISTER_CLASS({type.QualifiedName}); }}");
         }
-        FileUtilities.WriteIfChanged(module.RegistrationSource, unit.ToString());
+        FileUtilities.WriteIfChanged(source, unit.ToString());
+        return source;
     }
 
     private static void WriteRegistration(GodotProject project, BuildTarget target, NativeProduct product, List<RegisteredClass> classes)

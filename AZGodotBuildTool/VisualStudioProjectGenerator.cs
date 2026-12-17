@@ -31,11 +31,15 @@ internal static class VisualStudioProjectGenerator
             {
                 var variant = target with { Configuration = config };
                 var plan = NativeBuildPlan.Create(project, libraries, variant);
-                RegistrationGenerator.Generate(project, libraries, plan, variant);
-                var build = NativeBuilder.PrepareIde(project, plan.Products, godotCppSourceDir, variant);
+                RegistrationGenerator.Generate(project, libraries, plan);
+                var build = NativeBuilder.PrepareIde(project, plan, godotCppSourceDir);
                 models.Add(config, new(build, libraries.SelectMany(l => l.Modules)
-                    .ToDictionary(m => m, m => new ModuleIndex(string.Join(';', m.IncludeDirectories),
-                        string.Join(';', m.Rules.PrivateDefinitions)))));
+                    .ToDictionary(module => module, module =>
+                    {
+                        var environment = plan.GetCompileEnvironment(module);
+                        return new ModuleIndex(string.Join(';', environment.IncludeDirectories),
+                            string.Join(';', environment.Definitions));
+                    })));
             }
         }
 

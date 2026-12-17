@@ -24,4 +24,10 @@ internal abstract class BuildPlatform(DesktopPlatform platform)
     public virtual string? RuntimeSearchPath => null;
 
     public virtual void ValidateTarget(BuildTarget target) { }
+
+    public virtual void SetUpEnvironment(TargetRules targetRules, CppCompileEnvironment compile, LinkEnvironment link)
+    {
+        compile.UseStaticCrt = UseStaticCrt;
+        link.RuntimeSearchPath = RuntimeSearchPath;
+    }
 }

@@ -1,28 +1,82 @@
 namespace AZGodotBuildTool;
 
-internal sealed record NativeBuildPlan(List<NativeProduct> Products, List<NativeProduct> Deployment)
+internal sealed class NativeBuildPlan
 {
-    public static NativeBuildPlan Create(GodotProject project, List<NativeLibrary> libraries, BuildTarget target)
+    // Discovery objects are shared across configurations. All target-dependent data lives in the plan.
+    private readonly IReadOnlyDictionary<NativeModule, ModuleRules> rules;
+    private readonly Dictionary<string, NativeModule> modules;
+    private readonly Dictionary<NativeModule, CppCompileEnvironment> compileEnvironments = [];
+    private readonly Dictionary<NativeProduct, LinkEnvironment> linkEnvironments = [];
+    private readonly Dictionary<NativeModule, string?> registrationSources = [];
+
+    public TargetRules TargetRules { get; }
+    public BuildTarget Target => TargetRules.Target;
+    public List<NativeProduct> Products { get; } = [];
+    public List<NativeProduct> Deployment { get; } = [];
+    public CppCompileEnvironment GlobalCompileEnvironment { get; }
+    public LinkEnvironment GlobalLinkEnvironment { get; }
+
+    private NativeBuildPlan(BuildTarget target, IReadOnlyDictionary<NativeModule, ModuleRules> rules,
+        List<NativeLibrary> libraries)
     {
-        ModuleRulesLoader.Load(project, libraries, target);
-        var modules = libraries.SelectMany(library => library.Modules).ToDictionary(m => m.Name, StringComparer.OrdinalIgnoreCase);
-        var dependencies = modules.Values.ToDictionary(module => module, module => module.Rules.PublicDependencies
-            .Concat(module.Rules.PrivateDependencies).Select(name => modules[name]).ToHashSet());
+        TargetRules = new TargetRules(target);
+        this.rules = rules;
+        modules = libraries.SelectMany(library => library.Modules).ToDictionary(m => m.Name, StringComparer.OrdinalIgnoreCase);
+
+        GlobalCompileEnvironment = CreateGlobalCompileEnvironment();
+        GlobalLinkEnvironment = CreateGlobalLinkEnvironment();
+        BuildPlatform.Get(target.Platform).SetUpEnvironment(TargetRules, GlobalCompileEnvironment, GlobalLinkEnvironment);
+        // Resolve includes in their original order so missing dependencies report the same requester first.
+        foreach (var module in modules.Values)
+        {
+            compileEnvironments.Add(module, module.CreateCompileEnvironment(GlobalCompileEnvironment, rules[module], this));
+        }
+
+        CreateProducts(libraries);
+        foreach (var product in Products)
+        {
+            linkEnvironments.Add(product, product.CreateLinkEnvironment(GlobalLinkEnvironment, this));
+        }
+    }
+
+    public static NativeBuildPlan Create(GodotProject project, List<NativeLibrary> libraries, BuildTarget target) =>
+        new(target, ModuleRulesLoader.Load(project, libraries, target), libraries);
+
+    private static CppCompileEnvironment CreateGlobalCompileEnvironment() => new();
+    private static LinkEnvironment CreateGlobalLinkEnvironment() => new();
+
+    public ModuleRules GetRules(NativeModule module) => rules[module];
+    public CppCompileEnvironment GetCompileEnvironment(NativeModule module) => compileEnvironments[module];
+    public LinkEnvironment GetLinkEnvironment(NativeProduct product) => linkEnvironments[product];
+    public string? GetRegistrationSource(NativeModule module) => registrationSources.GetValueOrDefault(module);
+    public void SetRegistrationSource(NativeModule module, string? source) => registrationSources[module] = source;
+
+    public NativeModule ResolveDependency(NativeModule requester, string name)
+    {
+        if (!modules.TryGetValue(name, out var dependency))
+        {
+            throw new InvalidOperationException($"{requester.RulesFile}: unknown module '{name}'.");
+        }
+        return dependency;
+    }
+
+    private void CreateProducts(List<NativeLibrary> libraries)
+    {
+        var dependencies = modules.Values.ToDictionary(module => module, module => rules[module].PublicDependencies
+            .Concat(rules[module].PrivateDependencies).Select(name => ResolveDependency(module, name)).ToHashSet());
         CheckForCycles(dependencies);
         var closures = modules.Values.ToDictionary(module => module, module => Reachable(module, dependencies));
 
         // Standalone packages follow outgoing dependencies only, starting from every module of the owner.
-        var products = new List<NativeProduct>();
         var standalone = new Dictionary<NativeLibrary, NativeProduct>();
         foreach (var library in libraries)
         {
             var required = library.Modules.SelectMany(module => closures[module]).Distinct();
             var product = new NativeProduct(library, StandaloneName(library, libraries), Ordered(required));
-            products.Add(product);
+            Products.Add(product);
             standalone.Add(library, product);
         }
 
-        var deployment = new List<NativeProduct>();
         foreach (var (owner, group) in DeploymentGroups(libraries, dependencies))
         {
             var active = standalone[owner];
@@ -30,11 +84,10 @@ internal sealed record NativeBuildPlan(List<NativeProduct> Products, List<Native
             {
                 // An owner can deploy a subset of its own modules, or additional modules from another consumer.
                 active = new NativeProduct(owner, active.TargetName + ".merged", Ordered(group));
-                products.Add(active);
+                Products.Add(active);
             }
-            deployment.Add(active);
+            Deployment.Add(active);
         }
-        return new(products, deployment);
     }
 
     private static void CheckForCycles(Dictionary<NativeModule, HashSet<NativeModule>> dependencies)

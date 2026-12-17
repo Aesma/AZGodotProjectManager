@@ -6,11 +6,11 @@ namespace AZGodotBuildTool;
 
 internal static class NativeBuilder
 {
-    public static void Build(GodotProject project, List<NativeProduct> products, string godotCppSourceDir, BuildTarget target)
+    public static void Build(GodotProject project, NativeBuildPlan plan, string godotCppSourceDir)
     {
-        var build = Configure(project, products, godotCppSourceDir, target);
+        var build = Configure(project, plan, godotCppSourceDir);
         string[] parallel = Environment.GetEnvironmentVariable("CMAKE_BUILD_PARALLEL_LEVEL") is null ? ["--parallel"] : [];
-        RunCMake(project.Root, ["--build", build, "--config", target.Configuration, .. parallel]);
+        RunCMake(project.Root, ["--build", build, "--config", plan.Target.Configuration, .. parallel]);
     }
 
     public static void Clean(GodotProject project, BuildTarget target)
@@ -25,18 +25,19 @@ internal static class NativeBuilder
         }
     }
 
-    public static string PrepareIde(GodotProject project, List<NativeProduct> products, string godotCppSourceDir, BuildTarget target)
+    public static string PrepareIde(GodotProject project, NativeBuildPlan plan, string godotCppSourceDir)
     {
-        var build = Configure(project, products, godotCppSourceDir, target);
-        GenerateHeaders(project, target, build);
+        var build = Configure(project, plan, godotCppSourceDir);
+        GenerateHeaders(project, plan.Target, build);
         return build;
     }
 
-    public static void GenerateCMake(GodotProject project, List<NativeProduct> products, string godotCppSourceDir, BuildTarget target)
+    public static void GenerateCMake(GodotProject project, NativeBuildPlan plan, string godotCppSourceDir)
     {
-        var source = WriteProject(project, products, godotCppSourceDir, target);
+        var target = plan.Target;
+        var source = WriteProject(project, plan, godotCppSourceDir);
         Console.WriteLine($"CMake project: {Path.Combine(source, "CMakeLists.txt")}");
-        if (products.Count == 0)
+        if (plan.Products.Count == 0)
         {
             return;
         }
@@ -58,13 +59,13 @@ internal static class NativeBuilder
         RunCMake(project.Root, "--build", build, "--config", target.Configuration, "--target", "generate_bindings");
     }
 
-    private static string Configure(GodotProject project, List<NativeProduct> products, string godotCppSourceDir, BuildTarget target) =>
-        ConfigureTree(project, WriteProject(project, products, godotCppSourceDir, target), target);
+    private static string Configure(GodotProject project, NativeBuildPlan plan, string godotCppSourceDir) =>
+        ConfigureTree(project, WriteProject(project, plan, godotCppSourceDir), plan.Target);
 
-    private static string WriteProject(GodotProject project, List<NativeProduct> products, string godotCppSourceDir, BuildTarget target)
+    private static string WriteProject(GodotProject project, NativeBuildPlan plan, string godotCppSourceDir)
     {
+        var target = plan.Target;
         var source = BuildPaths.CMakeDirectory(project, target);
-        var platform = BuildPlatform.Get(target.Platform);
         string config = target.Configuration;
         var cmake = new StringBuilder();
         string rootPath = Path.GetRelativePath(source, project.Root).Replace('\\', '/');
@@ -88,28 +89,29 @@ internal static class NativeBuilder
             _ => "CMAKE_SYSTEM_NAME STREQUAL \"Darwin\""
         };
         cmake.AppendLine($"if(NOT ({toolchain}))\n    message(FATAL_ERROR \"This project targets {target.Key}. Select its native toolchain.\")\nendif()");
-        if (platform.UseStaticCrt)
+        if (plan.GlobalCompileEnvironment.UseStaticCrt)
         {
             cmake.AppendLine("set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreaded)");
         }
         cmake.AppendLine($"set(GODOTCPP_API_VERSION {project.ApiVersion} CACHE STRING \"\" FORCE)");
-        string template = new TargetRules(target).GodotCppTarget;
+        string template = plan.TargetRules.GodotCppTarget;
         cmake.AppendLine($"set(GODOTCPP_TARGET {template} CACHE STRING \"\" FORCE)");
-        if (products.Count > 0)
+        if (plan.Products.Count > 0)
         {
             cmake.AppendLine("add_subdirectory(\"${AZGODOTBUILDTOOL_GODOT_CPP}\" godot-cpp)");
         }
         var configuredModules = new HashSet<NativeModule>();
-        foreach (var product in products)
+        foreach (var product in plan.Products)
         {
             var id = product.TargetName;
+            var link = plan.GetLinkEnvironment(product);
             cmake.AppendLine($"add_library({id} SHARED");
             cmake.AppendLine($"    {ProjectPath(product.RegistrationFile(project, target))}");
             foreach (var module in product.Modules)
             {
-                if (module.RegistrationSource != null)
+                if (plan.GetRegistrationSource(module) is string registrationSource)
                 {
-                    cmake.AppendLine($"    {ProjectPath(module.RegistrationSource)}");
+                    cmake.AppendLine($"    {ProjectPath(registrationSource)}");
                 }
             }
             foreach (var file in product.Modules.SelectMany(m => m.Sources))
@@ -118,11 +120,11 @@ internal static class NativeBuilder
             }
             cmake.AppendLine(")");
             cmake.AppendLine($"target_link_libraries({id} PRIVATE godot::cpp");
-            foreach (string file in product.Modules.SelectMany(m => m.Rules.PrivateLibraries.Select(m.ResolvePath)).Distinct())
+            foreach (string file in link.LibraryFiles)
             {
                 cmake.AppendLine($"    {ProjectPath(file)}");
             }
-            foreach (string system in product.Modules.SelectMany(m => m.Rules.SystemLibraries).Distinct())
+            foreach (string system in link.SystemLibraries)
             {
                 cmake.AppendLine($"    {Quote(system)}");
             }
@@ -130,18 +132,20 @@ internal static class NativeBuilder
             cmake.AppendLine($"target_compile_features({id} PRIVATE cxx_std_17)");
             foreach (var module in product.Modules)
             {
-                List<string> sources = [.. module.Sources];
-                if (module.RegistrationSource != null)
+                if (!configuredModules.Add(module))
                 {
-                    sources.Add(module.RegistrationSource);
+                    continue;
                 }
-                if (configuredModules.Add(module))
+                var compile = plan.GetCompileEnvironment(module);
+                List<string> sources = [.. module.Sources];
+                if (plan.GetRegistrationSource(module) is string registrationSource)
                 {
-                    WriteSourceIncludes(cmake, sources, module.IncludeDirectories);
-                    if (sources.Count > 0 && module.Rules.PrivateDefinitions.Count > 0)
-                    {
-                        cmake.AppendLine($"set_property(SOURCE {string.Join(' ', sources.Select(ProjectPath))} APPEND PROPERTY COMPILE_DEFINITIONS {string.Join(' ', module.Rules.PrivateDefinitions.Select(Quote))})");
-                    }
+                    sources.Add(registrationSource);
+                }
+                WriteSourceIncludes(cmake, sources, compile.IncludeDirectories);
+                if (sources.Count > 0 && compile.Definitions.Count > 0)
+                {
+                    cmake.AppendLine($"set_property(SOURCE {string.Join(' ', sources.Select(ProjectPath))} APPEND PROPERTY COMPILE_DEFINITIONS {string.Join(' ', compile.Definitions.Select(Quote))})");
                 }
             }
             var binary = BuildPaths.StagedBinary(project, product, target);
@@ -149,7 +153,7 @@ internal static class NativeBuilder
             var suffix = config.ToUpperInvariant();
             cmake.AppendLine($"set_target_properties({id} PROPERTIES");
             cmake.AppendLine("    PREFIX \"\"");
-            if (platform.RuntimeSearchPath is string rpath)
+            if (link.RuntimeSearchPath is string rpath)
             {
                 cmake.AppendLine($"    BUILD_WITH_INSTALL_RPATH TRUE INSTALL_RPATH \"{rpath}\"");
             }

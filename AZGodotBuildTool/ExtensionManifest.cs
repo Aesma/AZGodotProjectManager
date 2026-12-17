@@ -95,15 +95,16 @@ internal static class ExtensionManifest
         return conflicts;
     }
 
-    public static void Deploy(GodotProject project, NativeBuildPlan plan, BuildTarget target, List<NativeLibrary> conflicts)
+    public static void Deploy(GodotProject project, NativeBuildPlan plan, List<NativeLibrary> conflicts)
     {
+        var target = plan.Target;
         // The native build may take time. Recheck ownership before replacing any descriptors.
         CheckDestinations(plan.Products.Select(product => product.Owner).Concat(conflicts).Distinct().ToList());
         var changes = new DeploymentFiles();
         var runtimeFiles = new Dictionary<NativeProduct, Dictionary<string, string>>();
         foreach (var product in plan.Products)
         {
-            var files = RuntimeFiles(product, target);
+            var files = RuntimeFiles(product, plan);
             runtimeFiles.Add(product, files);
             string stage = Path.GetDirectoryName(BuildPaths.StagedBinary(project, product, target))!;
             string manifest = Path.Combine(stage, product.Owner.Name + ".gdextension");
@@ -157,10 +158,12 @@ internal static class ExtensionManifest
         }
     }
 
-    private static Dictionary<string, string> RuntimeFiles(NativeProduct product, BuildTarget target)
+    private static Dictionary<string, string> RuntimeFiles(NativeProduct product, NativeBuildPlan plan)
     {
+        var target = plan.Target;
         var files = new Dictionary<string, string>(FilePathComparer);
-        foreach (string source in product.Modules.SelectMany(module => module.Rules.RuntimeDependencies.Select(module.ResolvePath)))
+        foreach (string source in product.Modules.SelectMany(module =>
+            plan.GetRules(module).RuntimeDependencies.Select(path => module.ResolvePath(path, target))))
         {
             string name = Path.GetFileName(source);
             if (files.TryGetValue(name, out var other) && source != other && !SameFileContents(source, other))

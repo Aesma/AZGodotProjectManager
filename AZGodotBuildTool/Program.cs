@@ -62,7 +62,8 @@ internal static class Program
                 }
                 if (generateCMake)
                 {
-                    NativeBuilder.GenerateCMake(project, [], project.GodotCppSourceDir, target);
+                    var emptyPlan = NativeBuildPlan.Create(project, libraries, target);
+                    NativeBuilder.GenerateCMake(project, emptyPlan, project.GodotCppSourceDir);
                 }
                 else if (command == "rebuild")
                 {
@@ -87,10 +88,10 @@ internal static class Program
                 return 0;
             }
             var plan = NativeBuildPlan.Create(project, libraries, target);
-            RegistrationGenerator.Generate(project, libraries, plan, target);
+            RegistrationGenerator.Generate(project, libraries, plan);
             if (command == "generate")
             {
-                NativeBuilder.GenerateCMake(project, plan.Products, godotCppSourceDir, target);
+                NativeBuilder.GenerateCMake(project, plan, godotCppSourceDir);
                 return 0;
             }
             var conflicts = ExtensionManifest.FindLayoutConflicts(project, libraries, plan.Deployment, target);
@@ -98,8 +99,8 @@ internal static class Program
             {
                 NativeBuilder.Clean(project, target);
             }
-            NativeBuilder.Build(project, plan.Products, godotCppSourceDir, target);
-            ExtensionManifest.Deploy(project, plan, target, conflicts);
+            NativeBuilder.Build(project, plan, godotCppSourceDir);
+            ExtensionManifest.Deploy(project, plan, conflicts);
             return 0;
         }
         catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException
