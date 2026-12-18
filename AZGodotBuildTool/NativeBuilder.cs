@@ -11,8 +11,26 @@ internal static class NativeBuilder
     public static void Clean(GodotProject project, BuildTarget target) =>
         ToolChain.Clean(project, target);
 
-    public static string PrepareIde(GodotProject project, NativeBuildPlan plan, string godotCppSourceDir) =>
-        ToolChain.PrepareIde(project, plan, godotCppSourceDir);
+    public static void GenerateIde(GodotProject project, List<NativeLibrary> libraries,
+        string? godotCppSourceDir, BuildTarget target, ProjectGenerator generator)
+    {
+        var settings = new Dictionary<string, IdeBuildSettings>();
+        if (libraries.Count > 0)
+        {
+            if (godotCppSourceDir is null)
+            {
+                throw new InvalidOperationException("Generating IDE settings for native modules requires godot-cpp.");
+            }
+            foreach (var config in generator.Configurations)
+            {
+                var variant = target with { Configuration = config };
+                var plan = NativeBuildPlan.Create(project, libraries, variant);
+                RegistrationGenerator.Generate(project, libraries, plan);
+                settings.Add(config, ToolChain.PrepareIde(project, plan, godotCppSourceDir));
+            }
+        }
+        generator.Generate(project, libraries, settings.AsReadOnly());
+    }
 
     public static void GenerateCMake(GodotProject project, NativeBuildPlan plan, string godotCppSourceDir)
     {

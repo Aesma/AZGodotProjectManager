@@ -58,7 +58,7 @@ internal static class Program
             {
                 if (generateVs)
                 {
-                    VisualStudioProjectGenerator.Generate(project, libraries, null, target);
+                    NativeBuilder.GenerateIde(project, libraries, null, target, new VisualStudioProjectGenerator());
                 }
                 if (generateCMake)
                 {
@@ -78,7 +78,7 @@ internal static class Program
             ExtensionManifest.CheckDestinations(libraries);
             if (generateVs)
             {
-                VisualStudioProjectGenerator.Generate(project, libraries, godotCppSourceDir, target);
+                NativeBuilder.GenerateIde(project, libraries, godotCppSourceDir, target, new VisualStudioProjectGenerator());
                 if (generateCMake)
                 {
                     // VS prepares both configurations, including the requested CMake project.
