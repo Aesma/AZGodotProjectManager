@@ -38,29 +38,78 @@ internal static class CMakeProjectGenerator
         cmake.AppendLine($"set(GODOTCPP_API_VERSION {project.ApiVersion} CACHE STRING \"\" FORCE)");
         string template = plan.TargetRules.GodotCppTarget;
         cmake.AppendLine($"set(GODOTCPP_TARGET {template} CACHE STRING \"\" FORCE)");
+        var targetStandard = plan.GlobalCompileEnvironment.CppStandard;
         if (plan.Products.Count > 0)
         {
+            WriteStandardChecks(cmake, plan);
             cmake.AppendLine("add_subdirectory(\"${AZGODOTBUILDTOOL_GODOT_CPP}\" godot-cpp)");
         }
         var configuredModules = new HashSet<NativeModule>();
-        foreach (var product in plan.Products)
+        for (int i = 0; i < plan.Products.Count; i++)
         {
+            var product = plan.Products[i];
             var id = product.TargetName;
             var link = plan.GetLinkEnvironment(product);
+            var direct = new List<NativeModule>();
+            var objects = new List<string>();
+            for (int j = 0; j < product.Modules.Length; j++)
+            {
+                var module = product.Modules[j];
+                var standard = plan.GetCompileEnvironment(module).CppStandard;
+                if (standard == targetStandard)
+                {
+                    direct.Add(module);
+                    continue;
+                }
+
+                var registration = plan.GetRegistrationSource(module);
+                if (module.Sources.Count == 0 && registration is null)
+                {
+                    // Keep the IDE-only choice in the project fingerprint even when another module uses it.
+                    cmake.AppendLine($"# {id} header-only module {j + 1}: {CppCompileEnvironment.StandardKey(standard)}");
+                    continue;
+                }
+
+                // A shared module must be compiled with the export symbol of each consuming product.
+                string name = $"_az_obj_{i + 1}_{j + 1}";
+                cmake.AppendLine($"add_library({name} OBJECT");
+                if (registration is not null)
+                {
+                    cmake.AppendLine($"    {ProjectPath(registration)}");
+                }
+                foreach (var file in module.Sources)
+                {
+                    cmake.AppendLine($"    {ProjectPath(file)}");
+                }
+                cmake.AppendLine(")");
+                WriteStandard(cmake, name, standard, target.Platform);
+                cmake.AppendLine($"set_target_properties({name} PROPERTIES POSITION_INDEPENDENT_CODE ON)");
+                cmake.AppendLine($"string(MAKE_C_IDENTIFIER \"{id}_EXPORTS\" _az_export)");
+                cmake.AppendLine($"target_compile_definitions({name} PRIVATE ${{_az_export}})");
+                cmake.AppendLine($"target_link_libraries({name} PRIVATE godot::cpp)");
+                cmake.AppendLine($"add_dependencies({name} generate_bindings)");
+                objects.Add(name);
+            }
+
             cmake.AppendLine($"add_library({id} SHARED");
             cmake.AppendLine($"    {ProjectPath(product.RegistrationFile(project, target))}");
-            foreach (var module in product.Modules)
+            foreach (var module in direct)
             {
                 if (plan.GetRegistrationSource(module) is string registrationSource)
                 {
                     cmake.AppendLine($"    {ProjectPath(registrationSource)}");
                 }
             }
-            foreach (var file in product.Modules.SelectMany(m => m.Sources))
+            foreach (var file in direct.SelectMany(m => m.Sources))
             {
                 cmake.AppendLine($"    {ProjectPath(file)}");
             }
+            foreach (var name in objects)
+            {
+                cmake.AppendLine($"    $<TARGET_OBJECTS:{name}>");
+            }
             cmake.AppendLine(")");
+            WriteStandard(cmake, id, targetStandard, target.Platform);
             cmake.AppendLine($"target_link_libraries({id} PRIVATE godot::cpp");
             foreach (string file in link.LibraryFiles)
             {
@@ -71,7 +120,6 @@ internal static class CMakeProjectGenerator
                 cmake.AppendLine($"    {Quote(system)}");
             }
             cmake.AppendLine(")");
-            cmake.AppendLine($"target_compile_features({id} PRIVATE cxx_std_17)");
             foreach (var module in product.Modules)
             {
                 if (!configuredModules.Add(module))
@@ -149,6 +197,102 @@ internal static class CMakeProjectGenerator
             }
             output.AppendLine(")");
         }
+    }
+
+    private static string FixedStandard(CppStandardVersion standard) => standard switch
+    {
+        CppStandardVersion.Cpp17 => "17",
+        CppStandardVersion.Cpp20 => "20",
+        CppStandardVersion.Cpp23 => "23",
+        _ => throw new InvalidOperationException($"Expected a fixed C++ standard, got {(int)standard}.")
+    };
+
+    private static void WriteStandard(StringBuilder cmake, string name, CppStandardVersion standard, DesktopPlatform platform)
+    {
+        if (standard == CppStandardVersion.Latest && platform == DesktopPlatform.Windows)
+        {
+            cmake.AppendLine($"target_compile_options({name} PRIVATE /std:c++latest)");
+            return;
+        }
+        var version = standard == CppStandardVersion.Latest ? "${_az_latest}" : FixedStandard(standard);
+        cmake.AppendLine($"set_target_properties({name} PROPERTIES CXX_STANDARD {version} CXX_STANDARD_REQUIRED ON)");
+    }
+
+    private static void WriteStandardChecks(StringBuilder cmake, NativeBuildPlan plan)
+    {
+        var requests = new Dictionary<CppStandardVersion, string>();
+        foreach (var product in plan.Products)
+        {
+            requests.TryAdd(plan.GlobalCompileEnvironment.CppStandard, product.TargetName);
+            foreach (var module in product.Modules)
+            {
+                requests.TryAdd(plan.GetCompileEnvironment(module).CppStandard, $"{product.TargetName}/{module.Name}");
+            }
+        }
+
+        bool windows = plan.Target.Platform == DesktopPlatform.Windows;
+        foreach (var (standard, owner) in requests)
+        {
+            if (standard != CppStandardVersion.Latest)
+            {
+                cmake.AppendLine($"if(NOT \"cxx_std_{FixedStandard(standard)}\" IN_LIST CMAKE_CXX_COMPILE_FEATURES)");
+            }
+            else if (windows)
+            {
+                cmake.AppendLine("""
+                    include(CheckCXXCompilerFlag)
+                    check_cxx_compiler_flag("/std:c++latest" AZ_HAS_CXX_LATEST)
+                    if(NOT AZ_HAS_CXX_LATEST)
+                    """);
+            }
+            else
+            {
+                // Resolve Latest on the target machine. The numeric suffix 98 predates 11.
+                cmake.AppendLine("""
+                    set(_az_latest 0)
+                    foreach(_az_feature IN LISTS CMAKE_CXX_COMPILE_FEATURES)
+                        if(_az_feature MATCHES "^cxx_std_([0-9]+)$")
+                            if(NOT CMAKE_MATCH_1 EQUAL 98 AND CMAKE_MATCH_1 GREATER _az_latest)
+                                set(_az_latest ${CMAKE_MATCH_1})
+                            endif()
+                        endif()
+                    endforeach()
+                    if(_az_latest LESS 17)
+                    """);
+            }
+            var error = $"{owner} requires {CppCompileEnvironment.StandardKey(standard)}";
+            cmake.AppendLine($$"""    message(FATAL_ERROR {{Quote(error)}} " (compiler ${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}, CMake ${CMAKE_VERSION})")""");
+            cmake.AppendLine("endif()");
+        }
+
+        if (windows)
+        {
+            WriteVisualStudioStandards(cmake, requests.Keys);
+        }
+    }
+
+    private static void WriteVisualStudioStandards(StringBuilder cmake, IEnumerable<CppStandardVersion> standards)
+    {
+        // Use the compiler mapping selected by this CMake installation, independently of the four-line index.
+        cmake.AppendLine("""
+            set(_az_mode STANDARD)
+            if(CMAKE_CXX_EXTENSIONS OR (NOT DEFINED CMAKE_CXX_EXTENSIONS AND CMAKE_CXX_EXTENSIONS_DEFAULT))
+                set(_az_mode EXTENSION)
+            endif()
+            set(_az_standards "")
+            """);
+        foreach (var standard in standards)
+        {
+            string flag = standard == CppStandardVersion.Latest
+                ? "/std:c++latest"
+                : $"${{CMAKE_CXX{FixedStandard(standard)}_${{_az_mode}}_COMPILE_OPTION}}";
+            cmake.AppendLine($"string(APPEND _az_standards \"{CppCompileEnvironment.StandardKey(standard)}={flag}\\n\")");
+        }
+        cmake.AppendLine("""
+            string(REPLACE "=-std:" "=/std:" _az_standards "${_az_standards}")
+            file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/AZGodotBuildTool-$<CONFIG>.cppstd"
+                CONTENT "${_az_standards}" NEWLINE_STYLE CRLF)
+            """);
     }
 
     private static string Quote(string value)

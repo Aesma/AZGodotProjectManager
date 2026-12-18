@@ -42,7 +42,11 @@ internal sealed class NativeBuildPlan
     public static NativeBuildPlan Create(GodotProject project, List<NativeLibrary> libraries, BuildTarget target) =>
         new(target, ModuleRulesLoader.Load(project, libraries, target), libraries);
 
-    private static CppCompileEnvironment CreateGlobalCompileEnvironment() => new();
+    private CppCompileEnvironment CreateGlobalCompileEnvironment() => new()
+    {
+        CppStandard = CppCompileEnvironment.ValidateStandard(TargetRules.CppStandard, $"Target {Target.Feature}")
+    };
+
     private static LinkEnvironment CreateGlobalLinkEnvironment() => new();
 
     public ModuleRules GetRules(NativeModule module) => rules[module];

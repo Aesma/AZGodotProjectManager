@@ -11,7 +11,10 @@ internal sealed class NativeModule(string root)
     public CppCompileEnvironment CreateCompileEnvironment(CppCompileEnvironment global, ModuleRules rules,
         NativeBuildPlan plan)
     {
-        var environment = new CppCompileEnvironment(global);
+        var environment = new CppCompileEnvironment(global)
+        {
+            CppStandard = CppCompileEnvironment.ValidateStandard(rules.CppStandard ?? global.CppStandard, RulesFile)
+        };
         var includes = environment.IncludeDirectories;
         includes.Add(Root);
         foreach (string directory in new[] { "Public", "Private" }.Select(d => Path.Combine(Root, d)))

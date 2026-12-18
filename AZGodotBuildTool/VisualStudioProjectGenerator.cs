@@ -12,8 +12,9 @@ internal static class VisualStudioProjectGenerator
     private const string CppProjectType = "{BC8A1FFA-BEE3-4634-8014-F334798102B3}";
     private const string SolutionFolderType = "{2150E333-8FDC-42A3-9474-1A3956D46DE8}";
 
-    private sealed record ModuleIndex(string Includes, string Definitions);
-    private sealed record IndexModel(string Build, Dictionary<NativeModule, ModuleIndex> Modules);
+    private const string CommonOptions = "/Zc:__cplusplus /utf-8";
+    private sealed record ModuleIndex(string Includes, string Definitions, string StandardOption);
+    private sealed record IndexModel(string Build, string StandardOption, Dictionary<NativeModule, ModuleIndex> Modules);
 
     public static void Generate(GodotProject project, List<NativeLibrary> libraries, string? godotCppSourceDir, BuildTarget target)
     {
@@ -33,13 +34,17 @@ internal static class VisualStudioProjectGenerator
                 var plan = NativeBuildPlan.Create(project, libraries, variant);
                 RegistrationGenerator.Generate(project, libraries, plan);
                 var build = NativeBuilder.PrepareIde(project, plan, godotCppSourceDir);
-                models.Add(config, new(build, libraries.SelectMany(l => l.Modules)
-                    .ToDictionary(module => module, module =>
-                    {
-                        var environment = plan.GetCompileEnvironment(module);
-                        return new ModuleIndex(string.Join(';', environment.IncludeDirectories),
-                            string.Join(';', environment.Definitions));
-                    })));
+                var modules = libraries.SelectMany(library => library.Modules).ToArray();
+                var targetStandard = plan.GlobalCompileEnvironment.CppStandard;
+                var requested = modules.Select(module => plan.GetCompileEnvironment(module).CppStandard)
+                    .Prepend(targetStandard);
+                var options = ReadStandardOptions(build, config, requested);
+                models.Add(config, new(build, options[targetStandard], modules.ToDictionary(module => module, module =>
+                {
+                    var environment = plan.GetCompileEnvironment(module);
+                    return new ModuleIndex(string.Join(';', environment.IncludeDirectories),
+                        string.Join(';', environment.Definitions), options[environment.CppStandard]);
+                })));
             }
         }
 
@@ -75,6 +80,47 @@ internal static class VisualStudioProjectGenerator
             FileUtilities.WriteIfChanged(path, content);
         }
         Console.WriteLine($"Solution: {solution}");
+    }
+
+    private static Dictionary<CppStandardVersion, string> ReadStandardOptions(string build, string config,
+        IEnumerable<CppStandardVersion> requested)
+    {
+        var file = Path.Combine(build, $"AZGodotBuildTool-{config}.cppstd");
+        var keys = requested.Distinct().ToDictionary(CppCompileEnvironment.StandardKey);
+        var options = new Dictionary<CppStandardVersion, string>();
+        if (!File.Exists(file))
+        {
+            throw new InvalidOperationException(
+                $"Missing {config} C++ options for {string.Join(", ", keys.Keys)} in '{file}'.");
+        }
+        foreach (string line in File.ReadLines(file))
+        {
+            int separator = line.IndexOf('=');
+            var key = separator < 0 ? line : line[..separator];
+            var option = separator < 0 ? "" : line[(separator + 1)..];
+            if (!keys.TryGetValue(key, out var standard) || !ValidOption(standard, option) ||
+                !options.TryAdd(standard, option))
+            {
+                throw new InvalidOperationException($"Invalid or duplicate {config} C++ option for '{key}' in '{file}'.");
+            }
+        }
+        foreach (var (key, standard) in keys)
+        {
+            if (!options.ContainsKey(standard))
+            {
+                throw new InvalidOperationException($"Missing {config} C++ option for {key} in '{file}'.");
+            }
+        }
+        return options;
+
+        static bool ValidOption(CppStandardVersion standard, string option) => standard switch
+        {
+            CppStandardVersion.Cpp17 => option is "/std:c++17" or "/std:c++latest",
+            CppStandardVersion.Cpp20 => option is "/std:c++20" or "/std:c++latest",
+            CppStandardVersion.Cpp23 => option is "/std:c++23" or "/std:c++23preview" or "/std:c++latest",
+            CppStandardVersion.Latest => option == "/std:c++latest",
+            _ => false
+        };
     }
 
     private static string ProjectFileName(NativeLibrary library) =>
@@ -133,6 +179,7 @@ internal static class VisualStudioProjectGenerator
         foreach (var config in Configs)
         {
             var suffix = " --config " + config.ToLowerInvariant();
+            string standard = models.TryGetValue(config, out var model) ? model.StandardOption + " " : "";
             root.Add(new XElement(Ms + "PropertyGroup", Condition(config),
                 Property("IntDir", @"$(ProjectDir)obj\$(MSBuildProjectName)\$(Configuration)\"),
                 Property("OutDir", @"$(ProjectDir)out\$(Configuration)\"),
@@ -141,7 +188,7 @@ internal static class VisualStudioProjectGenerator
                 Property("NMakeCleanCommandLine", invocation + " clean" + suffix),
                 // The source set is discovered by AZGodotBuildTool, including files unknown to the IDE.
                 Property("NMakeOutput", @"$(IntDir)AZGodotBuildTool-always-invoke"),
-                Property("AdditionalOptions", "/std:c++17 /Zc:__cplusplus /utf-8 $(AdditionalOptions)")));
+                Property("AdditionalOptions", $"{standard}{CommonOptions} $(AdditionalOptions)")));
         }
         var sources = new XElement(Ms + "ItemGroup");
         foreach (var (kind, path, module) in items)
@@ -154,6 +201,12 @@ internal static class VisualStudioProjectGenerator
                     var settings = model.Modules[module];
                     item.Add(new XElement(Ms + "AdditionalIncludeDirectories", Condition(config),
                         settings.Includes + ";%(AdditionalIncludeDirectories)"));
+                    if (settings.StandardOption != model.StandardOption)
+                    {
+                        // Do not inherit the project's /std: switch alongside a file override.
+                        item.Add(new XElement(Ms + "AdditionalOptions", Condition(config),
+                            $"{settings.StandardOption} {CommonOptions} %(AdditionalOptions)"));
+                    }
                     if (settings.Definitions.Length > 0)
                     {
                         item.Add(new XElement(Ms + "PreprocessorDefinitions", Condition(config),

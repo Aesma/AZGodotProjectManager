@@ -3,5 +3,6 @@ namespace AZGodotBuildTool;
 internal sealed class TargetRules(BuildTarget target)
 {
     public BuildTarget Target { get; } = target;
+    public CppStandardVersion CppStandard { get; set; } = CppStandardVersion.Default;
     public string GodotCppTarget => Target.Configuration == "Debug" ? "template_debug" : "template_release";
 }
