@@ -26,8 +26,13 @@ func _init(controller: ProjectController) -> void:
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
-	_size_window(true)
-	get_window().title = "AZGodotProjectManager · Project Manager"
+	var window := get_window()
+	var start_minimized := (
+		OS.has_feature("windows") and not OS.has_feature("embedded_in_editor")
+		and window.mode == Window.MODE_MINIMIZED
+	)
+	_size_window(true, start_minimized)
+	window.title = "AZGodotProjectManager · Project Manager"
 	theme = UI.theme()
 	environment = EnvironmentDialog.new(_controller.environment)
 	add_child(environment)
@@ -39,21 +44,33 @@ func _ready() -> void:
 	_controller.scan_changed.connect(_scan_changed)
 	_controller.build_started.connect(output.show)
 	_controller.output_changed.connect(_show_log)
-	get_window().focus_entered.connect(_controller.refresh_metadata)
 	_update_environment()
 	projects.refresh()
+
+	if start_minimized:
+		# Prepare the first frame while minimized, when the normal render loop may be paused.
+		await get_tree().process_frame
+		if not is_inside_tree():
+			return
+		if window.mode == Window.MODE_MINIMIZED:
+			RenderingServer.force_draw(false)
+			window.mode = Window.MODE_WINDOWED
+		# Windows restores the original bounds. Reapply the size using the actual frame margins.
+		_size_window(true)
+		RenderingServer.force_draw()
+	window.focus_entered.connect(_controller.refresh_metadata)
 
 func _notification(what: int) -> void:
 	if what in [NOTIFICATION_WM_DPI_CHANGE, NOTIFICATION_WM_POSITION_CHANGED] and is_node_ready() and is_inside_tree():
 		_size_window(false)
 
-func _size_window(initial: bool) -> void:
+func _size_window(initial: bool, before_show := false) -> void:
 	var window := get_window()
 	var screen := window.current_screen
 	var usable := DisplayServer.screen_get_usable_rect(screen).size
 	if usable.x <= 0 or usable.y <= 0:
 		return
-	var available := usable - (window.get_size_with_decorations() - window.size)
+	var available := usable if before_show else usable - (window.get_size_with_decorations() - window.size)
 	var minimum := Vector2(720, 450)
 	var scale_factor := minf(UI.display_scale(screen), minf(available.x / minimum.x, available.y / minimum.y))
 	var previous := window.content_scale_factor
@@ -62,13 +79,13 @@ func _size_window(initial: bool) -> void:
 	var logical := Vector2(window.size) / previous
 	window.content_scale_factor = scale_factor
 	window.min_size = Vector2i((minimum * scale_factor).floor())
-	if window.mode == Window.MODE_WINDOWED and not OS.has_feature("embedded_in_editor"):
+	if (window.mode == Window.MODE_WINDOWED or before_show) and not OS.has_feature("embedded_in_editor"):
 		if initial and "--resolution" not in OS.get_cmdline_args():
 			logical = Vector2(1152, 800)
 		elif initial:
 			return
 		window.size = Vector2i((logical * scale_factor).round()).min(available)
-		if initial:
+		if initial and not before_show:
 			window.move_to_center()
 
 func _build_ui() -> void:

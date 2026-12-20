@@ -10,6 +10,7 @@ boot_splash/bg_color=Color(0.078431375, 0.078431375, 0.078431375, 1)
 [display]
 window/size/viewport_width=1152
 window/size/viewport_height=800
+window/size/mode.windows=1
 window/stretch/mode="disabled"
 
 [internationalization]
