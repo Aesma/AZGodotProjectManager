@@ -31,6 +31,12 @@ func generate(request: BuildRequest, output := Callable()) -> BuildResult:
 func build(request: BuildRequest, output := Callable()) -> BuildResult:
 	return await _execute(request, BuildResult.Stage.BUILD, ["build"], output)
 
+func rebuild(request: BuildRequest, output := Callable()) -> BuildResult:
+	return await _execute(request, BuildResult.Stage.REBUILD, ["rebuild"], output)
+
+func clean(request: BuildRequest, output := Callable()) -> BuildResult:
+	return await _execute(request, BuildResult.Stage.CLEAN, ["clean"], output)
+
 func _execute(request: BuildRequest, stage: BuildResult.Stage, command: PackedStringArray, output: Callable) -> BuildResult:
 	if not request.configuration.is_empty():
 		command.append_array(["--config", request.configuration])

@@ -49,6 +49,60 @@ msgstr "项目"
 msgid "Open Project"
 msgstr "打开项目"
 
+msgid "Generate Project"
+msgstr "生成工程"
+
+msgid "Build"
+msgstr "构建"
+
+msgid "Rebuild"
+msgstr "重新构建"
+
+msgid "Clean"
+msgstr "清理"
+
+msgid "Generation queued…"
+msgstr "等待生成工程…"
+
+msgid "Build queued…"
+msgstr "等待构建…"
+
+msgid "Rebuild queued…"
+msgstr "等待重新构建…"
+
+msgid "Clean queued…"
+msgstr "等待清理…"
+
+msgid "Generating project…"
+msgstr "正在生成工程…"
+
+msgid "Building…"
+msgstr "正在构建…"
+
+msgid "Rebuilding…"
+msgstr "正在重新构建…"
+
+msgid "Cleaning…"
+msgstr "正在清理…"
+
+msgid "Generation failed · Retry"
+msgstr "生成工程失败 · 重试"
+
+msgid "Build failed · Retry"
+msgstr "构建失败 · 重试"
+
+msgid "Rebuild failed · Retry"
+msgstr "重新构建失败 · 重试"
+
+msgid "Clean failed · Retry"
+msgstr "清理失败 · 重试"
+
+msgid "This project no longer has C++ enabled."
+msgstr "此项目已不再启用 C++。"
+
+msgid "Unsupported build operation."
+msgstr "不支持此构建操作。"
+
 msgid "Build Output"
 msgstr "构建输出"
 

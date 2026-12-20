@@ -13,8 +13,9 @@ func _init() -> void:
 	var log_header := HBoxContainer.new()
 	log_box.add_child(log_header)
 	log_title = UI.label("Build Output", 14, UI.MUTED)
+	log_title.text_overrun_behavior = TextServer.OVERRUN_TRIM_ELLIPSIS
+	log_title.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	log_header.add_child(log_title)
-	UI.spacer(log_header)
 	log_header.add_child(UI.button("Hide", func(): hide()))
 	log_text = TextEdit.new()
 	log_text.auto_translate_mode = Node.AUTO_TRANSLATE_MODE_DISABLED

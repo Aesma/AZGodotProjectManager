@@ -6,6 +6,7 @@ const Settings = preload("res://application/settings_manager.gd")
 const Queue = preload("res://application/build_queue.gd")
 const Controller = preload("res://application/project_controller.gd")
 const Request = preload("res://models/build_request.gd")
+const Action = Request.Action
 const BuildResult = preload("res://models/build_result.gd")
 const ProjectInfo = preload("res://models/project_info.gd")
 const Record = preload("res://models/project_record.gd")
@@ -18,6 +19,7 @@ const Scanner = preload("res://services/project/project_scanner.gd")
 const SDK = preload("res://services/godot/godot_cpp_sdk.gd")
 const Installer = preload("res://services/sdk_installer.gd")
 const EnableDialog = preload("res://ui/enable_cpp_dialog.gd")
+const ProjectRow = preload("res://ui/project_row.gd")
 const MainWindow = preload("res://ui/main_window.gd")
 
 class FakeRunner extends Runner:
@@ -138,7 +140,7 @@ func _test_sdk_install() -> void:
 func _test_processes() -> void:
 	var runner := FakeRunner.new(self)
 	var client := Client.new(runner, _dll)
-	var request := Request.new(_dir, ["vs", "vscode"])
+	var request := Request.new(_dir, Action.GENERATE, ["vs", "vscode"])
 	var ignore := func(_text): pass
 	await client.generate(request, ignore)
 	await client.build(request, ignore)
@@ -198,6 +200,9 @@ func _test_application() -> void:
 	var window := MainWindow.new(controller)
 	root.add_child(window)
 	_check(window.projects.rows.get_child_count() == 2, "project rows loaded")
+	_check(window.projects.action_buttons.size() == 4 and _buttons_disabled(window), "plain project has no build actions")
+	controller.request_action(a, Action.CLEAN)
+	_check(queue.request_for(a) == null, "plain projects reject standalone commands")
 	runner.codes = [5, 0, 0]
 	controller.request_enable(a)
 	controller.request_enable(a)
@@ -214,14 +219,23 @@ func _test_application() -> void:
 	_check(controller.build_log(a).contains("First generate") and not controller.build_log(a).contains("Second"), "per-project log")
 	var restored := Settings.new(cfg).read_projects()
 	_check(restored[a].message.contains("First generate") and restored[b].status == Record.BuildStatus.SUCCEEDED, "restore failure and success")
+	_check(restored[a].request.action == Action.ENABLE_CPP and restored[a].stage == BuildResult.Stage.GENERATE, "remember first generation failure")
+	catalog.records[a] = restored[a]
+	env.settings.sdk_path = ""
 	runner.codes = [0, 12]
-	controller.request_enable(a)
+	controller.retry(a)
 	var failed: Array = await queue.task_finished
 	var result: BuildResult = failed[1]
 	_check(result.stage == BuildResult.Stage.BUILD and result.exit_code == 12, "compile failure")
-	controller.request_enable(a)
+	_check(runner.calls.size() == 5 and runner.calls[3][2] == "generate" and runner.calls[4][2] == "build", "retry generation resumes first build without setup")
+	catalog.records[a] = Settings.new(cfg).read_projects()[a]
+	controller.retry(a)
 	await queue.task_finished
 	_check(controller.build_status(a) == Record.BuildStatus.SUCCEEDED, "retry succeeds")
+	_check(runner.calls.size() == 6 and runner.calls[-1][2] == "build", "retry initial compilation only")
+	controller.request_enable(a)
+	_check(queue.request_for(a) == null, "managed projects cannot be initialized again")
+	env.settings.sdk_path = _sdk
 	_check(controller.create_project(_dir, "Third", true), "create C++ project")
 	await queue.task_finished
 	_check(FileAccess.get_file_as_string(_dir.path_join("Third/Main.tscn")).contains("ProjectNode"), "C++ scene")
@@ -265,14 +279,99 @@ func _test_application() -> void:
 	window.projects.order.select(1)
 	window.projects.refresh()
 	_check(window.projects.rows.get_child(0).root.get_file() == "Addon", "sort by name")
-	var candidates: Array[ProjectInfo] = [catalog.get_project(a), catalog.get_project(b)]
+	var first := Creator.create(_dir, "BatchOne", false, "4.7").root
+	var second := Creator.create(_dir, "BatchTwo", false, "4.7").root
+	var candidates: Array[ProjectInfo] = [catalog.register_project(first), catalog.register_project(second)]
 	var dialog := EnableDialog.new(candidates)
 	root.add_child(dialog)
 	dialog.enable_requested.connect(controller.enable_selected)
 	dialog._checks[1].button_pressed = true
 	dialog.confirmed.emit()
 	await queue.task_finished
-	_check(runner.calls.size() == count + 2 and runner.directories[-1] == b, "batch selection enqueues checked paths only")
+	_check(runner.calls.size() == count + 2 and runner.directories[-1] == second, "batch selection enqueues checked paths only")
 	dialog.queue_free()
+	await _test_actions(window, controller, queue, runner, a, b, cfg)
 	window.queue_free()
 	await process_frame
+
+func _buttons_disabled(window: MainWindow) -> bool:
+	return window.projects.action_buttons.values().all(func(button): return button.disabled)
+
+func _test_actions(window: MainWindow, controller: Controller, queue: Queue, runner: FakeRunner, a: String, b: String, cfg: String) -> void:
+	var list := window.projects
+	list.filter.text = "no matches"
+	list.refresh()
+	_check(list.selected.is_empty() and _buttons_disabled(window), "empty selection disables actions")
+	list.filter.clear()
+	list.refresh(a)
+	_check(list.action_buttons.values().all(func(button): return not button.disabled), "all actions enabled on a managed project")
+	var config_path := Reader.settings(a)
+	var source := a.path_join("Source/Gameplay/Private/ProjectNode.cpp")
+	var config_bytes := FileAccess.get_file_as_bytes(config_path)
+	_file(source, "// existing code\r\n")
+	controller.environment.settings.sdk_path = ""
+	var commands := {
+		Action.GENERATE: "generate",
+		Action.BUILD: "build",
+		Action.REBUILD: "rebuild",
+		Action.CLEAN: "clean",
+	}
+	for action in commands:
+		var command: String = commands[action]
+		var start := runner.calls.size()
+		var button: Button = list.action_buttons[action]
+		button.pressed.emit()
+		_check(_buttons_disabled(window) and controller.build_action(a) == action, "queued " + command)
+		controller.request_action(a, Action.BUILD)
+		await queue.task_started
+		_check(controller.build_status(a) == Record.BuildStatus.BUILDING and _buttons_disabled(window), "running " + command)
+		var interrupted := Settings.new(cfg).read_projects()[a]
+		_check(interrupted.status == Record.BuildStatus.FAILED and interrupted.request.action == action, "interrupted " + command)
+		var completed: Array = await queue.task_finished
+		_check(completed[1].success and completed[1].stage == BuildResult.Stage[command.to_upper()], "finished " + command)
+		_check(runner.calls.size() == start + 1 and runner.calls[-1] == PackedStringArray(["dotnet", _dll, command]), "one command only for " + command)
+		_check(not button.disabled and runner.directories[-1] == a, "correct project for " + command)
+		_check(window.output.log_text.text.contains("> AZGodotBuildTool " + command), "output for " + command)
+		_check(FileAccess.get_file_as_bytes(config_path) == config_bytes and FileAccess.get_file_as_string(source) == "// existing code\r\n", "preserve config and template on " + command)
+
+		runner.codes = [13]
+		button.pressed.emit()
+		await queue.task_finished
+		controller.catalog.records[a] = Settings.new(cfg).read_projects()[a]
+		list.refresh(a)
+		_check(controller.build_status(a) == Record.BuildStatus.FAILED and controller.build_action(a) == action, "restore failed " + command)
+		var row: ProjectRow = list.rows.get_children().filter(func(item): return item.root == a)[0]
+		var retry: Button = row.find_children("*", "Button", true, false)[0]
+		_check(retry.text == ProjectRow.FAILED[action], "retry caption identifies " + command)
+		retry.pressed.emit()
+		await queue.task_finished
+		_check(runner.calls.size() == start + 3 and runner.calls[-1][2] == command, "retry only " + command)
+
+	var prior := runner.calls.size()
+	list.action_buttons[Action.BUILD].pressed.emit()
+	list.refresh(b)
+	_check(not list.action_buttons[Action.REBUILD].disabled, "can queue a second project")
+	list.action_buttons[Action.CLEAN].pressed.emit()
+	_check(_buttons_disabled(window) and controller.build_action(b) == Action.CLEAN, "selection tracks pending action")
+	await queue.task_finished
+	await queue.task_finished
+	_check(runner.calls.size() == prior + 2 and runner.directories.slice(prior) == PackedStringArray([a, b]), "serialize independent commands across projects")
+	_check(controller.build_log(a).contains("First build") and controller.build_log(b).contains("Second clean"), "separate logs")
+
+	# A queued clean must never fall back to the parent project if its target disappears.
+	var vanished := Creator.create(_dir, "Vanished", false, "4.7").root
+	_check(Setup.prepare(vanished, _sdk, _dll).success, "prepare stale selection fixture")
+	controller.catalog.register_project(vanished)
+	var before := runner.calls.size()
+	controller.request_action(vanished, Action.CLEAN)
+	var file := Reader.settings(vanished)
+	_check(DirAccess.rename_absolute(file, file + ".moved") == OK, "move pending project's settings")
+	var rejected: Array = await queue.task_finished
+	_check(not rejected[1].success and runner.calls.size() == before, "do not invoke clean on missing project")
+
+	var missing := _dir.path_join("NoSuchProject")
+	controller.catalog.records[missing] = Record.new(missing)
+	list.refresh(missing)
+	_check(_buttons_disabled(window), "unavailable project disables all actions")
+	controller.request_action(missing, Action.CLEAN)
+	_check(queue.request_for(missing) == null, "reject unavailable project in controller")

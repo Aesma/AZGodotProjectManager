@@ -2,6 +2,8 @@ extends RefCounted
 
 const EnvironmentSettings = preload("res://models/environment_settings.gd")
 const ProjectRecord = preload("res://models/project_record.gd")
+const BuildRequest = preload("res://models/build_request.gd")
+const BuildResult = preload("res://models/build_result.gd")
 const Status = ProjectRecord.BuildStatus
 const LANGUAGES := ["zh_CN", "en"]
 
@@ -43,8 +45,34 @@ func read_projects() -> Dictionary[String, ProjectRecord]:
 				record.message = entry.get("message", "")
 			"ready":
 				record.status = Status.SUCCEEDED
+		if record.status == Status.FAILED:
+			_restore_request(record, entry.get("build_request", {}))
 		records[path] = record
 	return records
+
+# Persist names so enum order can change without changing the file format.
+func _restore_request(record: ProjectRecord, data: Dictionary) -> void:
+	var action: String = data.get("action", "")
+	if not BuildRequest.Action.has(action):
+		return
+	record.request = BuildRequest.new(
+		record.root, BuildRequest.Action[action],
+		data.get("formats", PackedStringArray()), data.get("configuration", "")
+	)
+	var stage: String = data.get("stage", "")
+	record.stage = BuildResult.Stage.get(stage, record.request.steps[0])
+
+func _encode_request(record: ProjectRecord) -> Dictionary:
+	var request := record.request
+	var data := {
+		"action": BuildRequest.Action.find_key(request.action),
+		"stage": BuildResult.Stage.find_key(record.stage)
+	}
+	if not request.project_formats.is_empty():
+		data["formats"] = request.project_formats
+	if not request.configuration.is_empty():
+		data["configuration"] = request.configuration
+	return data
 
 func save(records: Dictionary[String, ProjectRecord], environment: EnvironmentSettings) -> Error:
 	_config.set_value("ui", "language", language)
@@ -58,8 +86,10 @@ func save(records: Dictionary[String, ProjectRecord], environment: EnvironmentSe
 	for path in records:
 		var record := records[path]
 		var entry: Dictionary = items.get(path, {})
-		for key in ["build", "issue", "args", "message"]:
+		for key in ["build", "issue", "args", "message", "build_request"]:
 			entry.erase(key)
+		if record.request != null and record.status in [Status.BUILDING, Status.FAILED]:
+			entry["build_request"] = _encode_request(record)
 		match record.status:
 			Status.BUILDING:
 				entry["build"] = "building"

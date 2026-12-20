@@ -16,6 +16,9 @@ const GodotVersion = preload("res://services/godot/godot_version.gd")
 const SDK = preload("res://services/godot/godot_cpp_sdk.gd")
 const BuildToolClient = preload("res://services/build/build_tool_client.gd")
 
+const Action = BuildRequest.Action
+const Stage = BuildResult.Stage
+
 signal projects_changed(preferred_path: String)
 signal scan_changed(scanning: bool)
 signal conversion_offered(candidates: Array[ProjectInfo])
@@ -40,6 +43,7 @@ func _init(store: SettingsManager, env: EnvironmentManager, projects: ProjectCat
 	environment.changed.connect(_save)
 	_queue.task_queued.connect(func(request: BuildRequest): projects_changed.emit(request.project_path))
 	_queue.task_started.connect(_started)
+	_queue.stage_changed.connect(_stage_changed)
 	_queue.task_output.connect(func(request: BuildRequest, _text: String): output_changed.emit(request.project_path))
 	_queue.task_finished.connect(_finished)
 
@@ -153,16 +157,64 @@ func enable_selected(paths: PackedStringArray) -> void:
 	for path in paths:
 		request_enable(path)
 
+func _available(path: String) -> bool:
+	return (
+		catalog.records.has(path)
+		and _queue.request_for(path) == null
+		and catalog.get_project(path).availability == ProjectInfo.Availability.AVAILABLE
+	)
+
+func can_run_action(path: String) -> bool:
+	return _available(path) and catalog.get_project(path).native_status == ProjectInfo.NativeStatus.MANAGED
+
+func request_action(path: String, action: BuildRequest.Action) -> void:
+	path = catalog.key(path)
+	if action == Action.ENABLE_CPP or not can_run_action(path):
+		return
+	_submit(BuildRequest.new(path, action))
+
 func request_enable(path: String) -> void:
 	path = catalog.key(path)
-	if not catalog.records.has(path) or _queue.status(path) != ProjectRecord.BuildStatus.IDLE:
+	if not _available(path) or catalog.get_project(path).native_status == ProjectInfo.NativeStatus.MANAGED:
 		return
-	var problem := _setup_problem()
-	if not problem.is_empty():
-		projects_changed.emit("")
-		environment_required.emit(false, problem)
+	_submit(BuildRequest.new(path, Action.ENABLE_CPP))
+
+func retry(path: String) -> void:
+	path = catalog.key(path)
+	if not _available(path):
 		return
-	_queue.enqueue(BuildRequest.new(path))
+	var record := catalog.records[path]
+	if record.status != ProjectRecord.BuildStatus.FAILED:
+		return
+	var last := record.request
+	# Older records only had the enable workflow and no saved stage.
+	if last == null:
+		last = BuildRequest.new(path, Action.ENABLE_CPP)
+	var request := BuildRequest.new(path, last.action, last.project_formats, last.configuration)
+	if request.action == Action.ENABLE_CPP:
+		if can_run_action(path):
+			request.resume_from(Stage.BUILD if record.stage == Stage.BUILD else Stage.GENERATE)
+	elif not can_run_action(path):
+		return
+	_submit(request)
+
+func _submit(request: BuildRequest) -> void:
+	if request.steps[0] == Stage.PREPARE:
+		var problem := _setup_problem()
+		if not problem.is_empty():
+			projects_changed.emit("")
+			environment_required.emit(false, problem)
+			return
+	elif not FileAccess.file_exists(_tool.path):
+		notice.emit("C++ tools are not ready", tr("Build tool not found: %s") % _tool.path)
+		return
+	_queue.enqueue(request)
+
+func build_action(path: String) -> BuildRequest.Action:
+	var request := _queue.request_for(path)
+	if request == null:
+		request = catalog.records[path].request
+	return request.action if request != null else Action.ENABLE_CPP
 
 func build_status(path: String) -> ProjectRecord.BuildStatus:
 	var status := _queue.status(path)
@@ -181,10 +233,14 @@ func build_log(path: String) -> String:
 	return text
 
 func _started(request: BuildRequest) -> void:
-	catalog.record_started(request.project_path)
+	catalog.record_started(request)
 	_save()
 	build_started.emit()
 	projects_changed.emit("")
+
+func _stage_changed(request: BuildRequest, stage: BuildResult.Stage) -> void:
+	catalog.records[request.project_path].stage = stage
+	_save()
 
 func _finished(request: BuildRequest, result: BuildResult) -> void:
 	catalog.record_finished(request.project_path, result)

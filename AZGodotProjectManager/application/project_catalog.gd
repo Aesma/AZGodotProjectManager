@@ -3,6 +3,7 @@ extends RefCounted
 const ProjectInfo = preload("res://models/project_info.gd")
 const ProjectRecord = preload("res://models/project_record.gd")
 const ProjectReader = preload("res://services/project/project_reader.gd")
+const BuildRequest = preload("res://models/build_request.gd")
 const BuildResult = preload("res://models/build_result.gd")
 
 var records: Dictionary[String, ProjectRecord]
@@ -42,14 +43,17 @@ func get_projects() -> Array[ProjectInfo]:
 func invalidate() -> void:
 	_cache.clear()
 
-func record_started(path: String) -> void:
-	var record := ProjectRecord.new(path)
+func record_started(request: BuildRequest) -> void:
+	var record := ProjectRecord.new(request.project_path)
 	record.status = ProjectRecord.BuildStatus.BUILDING
-	records[path] = record
+	record.request = request
+	record.stage = request.steps[0]
+	records[record.root] = record
 
 func record_finished(path: String, result: BuildResult) -> void:
 	var record := records[path]
 	record.status = ProjectRecord.BuildStatus.SUCCEEDED if result.success else ProjectRecord.BuildStatus.FAILED
+	record.stage = result.stage
 	record.issue = result.issue
 	record.args = result.args
 	record.message = result.message

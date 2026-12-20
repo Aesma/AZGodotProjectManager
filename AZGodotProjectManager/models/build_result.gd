@@ -1,6 +1,6 @@
 extends RefCounted
 
-enum Stage { PREPARE, GENERATE, BUILD }
+enum Stage { PREPARE, GENERATE, BUILD, REBUILD, CLEAN }
 
 var stage: Stage
 var exit_code: int

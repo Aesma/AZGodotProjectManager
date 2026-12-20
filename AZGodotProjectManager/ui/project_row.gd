@@ -5,15 +5,40 @@ const Mark = preload("res://ui/mark.gd")
 const ProjectInfo = preload("res://models/project_info.gd")
 const ProjectRecord = preload("res://models/project_record.gd")
 const Status = ProjectRecord.BuildStatus
+const BuildRequest = preload("res://models/build_request.gd")
+const Action = BuildRequest.Action
+
+const QUEUED := {
+	Action.ENABLE_CPP: "C++ build queued…",
+	Action.GENERATE: "Generation queued…",
+	Action.BUILD: "Build queued…",
+	Action.REBUILD: "Rebuild queued…",
+	Action.CLEAN: "Clean queued…",
+}
+const RUNNING := {
+	Action.ENABLE_CPP: "Enabling C++…",
+	Action.GENERATE: "Generating project…",
+	Action.BUILD: "Building…",
+	Action.REBUILD: "Rebuilding…",
+	Action.CLEAN: "Cleaning…",
+}
+const FAILED := {
+	Action.ENABLE_CPP: "C++ build failed · Retry",
+	Action.GENERATE: "Generation failed · Retry",
+	Action.BUILD: "Build failed · Retry",
+	Action.REBUILD: "Rebuild failed · Retry",
+	Action.CLEAN: "Clean failed · Retry",
+}
 
 signal selected(root: String)
 signal open_requested(root: String)
 signal enable_requested(root: String)
+signal retry_requested(root: String)
 var root: String
 var active := false
 var toggle: CheckBox
 
-func setup(info: ProjectInfo, status: ProjectRecord.BuildStatus, current: bool) -> void:
+func setup(info: ProjectInfo, status: ProjectRecord.BuildStatus, action: BuildRequest.Action, current: bool) -> void:
 	root = info.root
 	active = current
 	focus_mode = Control.FOCUS_ALL
@@ -77,7 +102,7 @@ func setup(info: ProjectInfo, status: ProjectRecord.BuildStatus, current: bool) 
 	right.add_theme_constant_override("separation", 7)
 	right.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	line.add_child(right)
-	_add_status(right, info, status)
+	_add_status(right, info, status, action)
 	var date := (
 		Time.get_datetime_string_from_unix_time(info.time + Time.get_time_zone_from_system().bias * 60, true).left(16)
 		if info.time
@@ -87,17 +112,17 @@ func setup(info: ProjectInfo, status: ProjectRecord.BuildStatus, current: bool) 
 	details.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	right.add_child(details)
 
-func _add_status(right: VBoxContainer, info: ProjectInfo, status: ProjectRecord.BuildStatus) -> void:
+func _add_status(right: VBoxContainer, info: ProjectInfo, status: ProjectRecord.BuildStatus, action: BuildRequest.Action) -> void:
 	var caption := ""
 	var color := UI.MUTED
 	if info.availability != ProjectInfo.Availability.AVAILABLE:
 		caption = "Project unavailable"
 	elif status == Status.BUILDING:
-		caption = "Enabling C++…"
+		caption = RUNNING[action]
 	elif status == Status.QUEUED:
-		caption = "C++ build queued…"
-	elif status == Status.FAILED:
-		var retry := UI.button("C++ build failed · Retry", func(): enable_requested.emit(root))
+		caption = QUEUED[action]
+	elif status == Status.FAILED and (action == Action.ENABLE_CPP or info.native_status == ProjectInfo.NativeStatus.MANAGED):
+		var retry := UI.button(FAILED[action], func(): retry_requested.emit(root))
 		retry.size_flags_horizontal = Control.SIZE_SHRINK_END
 		retry.add_theme_color_override("font_color", UI.WARN)
 		right.add_child(retry)
