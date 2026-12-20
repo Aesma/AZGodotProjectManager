@@ -4,6 +4,8 @@ config_version=5
 config/name="AZGodotProjectManager"
 run/main_scene="res://Main.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
+boot_splash/show_image=false
+boot_splash/bg_color=Color(0.078431375, 0.078431375, 0.078431375, 1)
 
 [display]
 window/size/viewport_width=1152
