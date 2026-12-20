@@ -84,4 +84,85 @@ internal static class PosixCompileOptions
         }
         return unit with { CompileOptions = options.AsReadOnly() };
     }
+
+    public static bool HasSysroot(IReadOnlyList<string> options) =>
+        options.Any(arg => arg == "--sysroot" || arg.StartsWith("--sysroot=", StringComparison.Ordinal) ||
+            arg.StartsWith("-isysroot", StringComparison.Ordinal));
+
+    public static IReadOnlyList<string> CreateArguments(CompileUnit unit, IReadOnlyList<string> platformOptions)
+    {
+        var args = new List<string> { unit.Environment.CompilerPath };
+        var emitted = new HashSet<string>(StringComparer.Ordinal);
+
+        void Add(string option, string value)
+        {
+            if (!emitted.Add(option + value))
+            {
+                return;
+            }
+            if (option == "-isystem")
+            {
+                args.Add(option);
+                args.Add(value);
+            }
+            else
+            {
+                args.Add(option + value);
+            }
+        }
+
+        // Some CMake flags contain definitions or includes also reported as structured fields.
+        var options = unit.CompileOptions;
+        int standard = -1;
+        for (int i = 0; i < options.Count; i++)
+        {
+            string arg = options[i];
+            if (arg is "-I" or "-D" or "-isystem")
+            {
+                if (++i == options.Count)
+                {
+                    throw new InvalidOperationException($"Missing value for '{arg}' in '{unit.SourceFile}'.");
+                }
+                Add(arg, options[i]);
+            }
+            else if (arg.StartsWith("-I", StringComparison.Ordinal) || arg.StartsWith("-D", StringComparison.Ordinal))
+            {
+                Add(arg[..2], arg[2..]);
+            }
+            else if (arg.StartsWith("-isystem/", StringComparison.Ordinal))
+            {
+                Add("-isystem", arg["-isystem".Length..]);
+            }
+            else if (arg.StartsWith("-std=", StringComparison.Ordinal))
+            {
+                // Project flags may override an earlier toolchain default.
+                if (standard >= 0)
+                {
+                    args.RemoveAt(standard);
+                }
+                standard = args.Count;
+                args.Add(arg);
+            }
+            else if (arg != "-c" && arg != unit.SourceFile)
+            {
+                args.Add(arg);
+            }
+        }
+        args.AddRange(platformOptions);
+        foreach (string definition in unit.Definitions)
+        {
+            Add("-D", definition);
+        }
+        foreach (string include in unit.IncludeDirectories)
+        {
+            Add("-I", include);
+        }
+        foreach (string system in unit.SystemIncludeDirectories)
+        {
+            Add("-isystem", system);
+        }
+        args.Add("-c");
+        args.Add(unit.SourceFile);
+        return args.AsReadOnly();
+    }
 }

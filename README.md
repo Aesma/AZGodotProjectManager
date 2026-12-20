@@ -76,6 +76,25 @@ Open `NativeDemo.AZGodotBuildTool.sln`. Build, Clean, and Rebuild invoke the sam
 
 Use `generate --ide cmake` for a CMake project. You can generate inputs for another platform, for example with `generate --ide cmake --platform macos --arch arm64` on Windows. Compile on a host matching the target OS and architecture. Native Linux and macOS generation also produces `compile_commands.json`.
 
+#### Visual Studio Code
+
+On a Windows, Linux or macOS host matching the target, run the following from `examples/NativeDemo/`. Install the Microsoft C/C++ extension (`ms-vscode.cpptools`) for IntelliSense. VS Code uses the same native build tools listed above.
+
+```shell
+dotnet ../../AZGodotBuildTool/bin/Debug/net10.0/AZGodotBuildTool.dll generate --ide vscode
+code NativeDemo.AZGodotBuildTool.code-workspace
+```
+
+Open the generated workspace file to load its tasks and settings. `-VSCode`, `-VisualStudioCode` and `-ProjectFileFormat=VisualStudioCode` select the same format. On Windows you can request `generate -VisualStudio -VSCode -CMakefile` together. Omitting the format keeps the host default.
+
+- **Build** with **Ctrl+Shift+B** (**⇧⌘B** on macOS). Debug is the initial default. Add `--config release` to the generation command to start with Release.
+- **Tasks: Run Task** lists Build, Rebuild and Clean for both configurations. Running one of these tasks leaves the IntelliSense selection unchanged.
+- **IntelliSense Debug** and **IntelliSense Release** regenerate the workspace and select the corresponding compilation database and default build task. Run the desired task again after adding sources or changing build rules.
+
+Projects with source modules get a `compile_commands.json` per configuration under `.build/ide/VisualStudioCode/<API>/<target>/<configuration>/`. Each source uses its declaring library's compile settings. A header without a matching translation unit can fall back to the extension's base configuration. Empty projects and projects with only prebuilt addons get the workspace and tasks without a database.
+
+The workspace and databases are generated files. Keep personal settings in `.vscode/`. The generator leaves that directory untouched and refuses to overwrite an unrelated or manually edited workspace. Explicit settings in `c_cpp_properties.json` or a configuration provider may override the workspace defaults.
+
 ### Modules and addons
 
 Game modules live in `Source/<Module>/` and addon modules in `addons/<addon>/Source/<Module>/`. Module directory names must be unique across the project, ignoring case. Declare dependencies by module name in `PublicDependencies` or `PrivateDependencies` in `<Module>.Build.cs`. For each platform and configuration, the tool follows both kinds of dependency from module to module.

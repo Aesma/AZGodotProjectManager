@@ -76,6 +76,25 @@ dotnet ../../AZGodotBuildTool/bin/Debug/net10.0/AZGodotBuildTool.dll generate --
 
 使用 `generate --ide cmake` 可以生成 CMake 工程，也可为其他平台生成工程文件。例如，在 Windows 上执行 `generate --ide cmake --platform macos --arch arm64` 可生成 macOS arm64 的工程。实际编译需要在与目标系统和架构匹配的主机上进行。Linux 和 macOS 本机生成工程时，还会生成 `compile_commands.json`。
 
+#### Visual Studio Code
+
+在与目标系统和架构匹配的 Windows、Linux 或 macOS 主机上，从 `examples/NativeDemo/` 运行以下命令。构建仍需上文列出的原生工具。要使用 IntelliSense，请安装微软 C/C++ 扩展（`ms-vscode.cpptools`）。
+
+```shell
+dotnet ../../AZGodotBuildTool/bin/Debug/net10.0/AZGodotBuildTool.dll generate --ide vscode
+code NativeDemo.AZGodotBuildTool.code-workspace
+```
+
+打开生成的工作区文件即可加载内置任务和设置。`-VSCode`、`-VisualStudioCode` 和 `-ProjectFileFormat=VisualStudioCode` 都选择同一种格式。Windows 上可通过 `generate -VisualStudio -VSCode -CMakefile` 同时生成三种工程。省略格式时沿用宿主默认值。
+
+- 按 **Ctrl+Shift+B**（macOS 为 **⇧⌘B**）执行默认构建。初始配置为 Debug，生成时加 `--config release` 可改为 Release。
+- 在 **Tasks: Run Task** 中可分别执行两种配置的 Build、Rebuild 和 Clean。单独执行某次构建、重建或清理不会切换 IntelliSense。
+- **IntelliSense Debug** 和 **IntelliSense Release** 会重新生成工作区，同时切换编译数据库和默认构建任务。新增源码或修改构建规则后，可再次运行所需配置的任务刷新索引。
+
+有源码模块时，工具在 `.build/ide/VisualStudioCode/<API>/<目标>/<配置>/` 下按配置生成 `compile_commands.json`。每份源码使用所属独立库的编译设置。没有关联编译单元的头文件可能回退到扩展的基础配置。空项目和只有预编译插件的项目仅生成工作区和任务。
+
+工作区和编译数据库由工具生成。个人设置请放在 `.vscode/`，工具会保留这个目录，并拒绝覆盖同名的用户工作区或手动编辑过的工作区。`c_cpp_properties.json` 中的显式设置或配置提供程序可能覆盖工作区默认值。
+
 ### 模块与 addon
 
 游戏模块位于 `Source/<Module>/`，插件模块位于 `addons/<addon>/Source/<Module>/`。模块目录名在整个项目内必须唯一，比较时忽略大小写。在 `<Module>.Build.cs` 中用 `PublicDependencies` 或 `PrivateDependencies` 引用模块名。构建工具按当前平台和配置，逐个模块解析这两种依赖。

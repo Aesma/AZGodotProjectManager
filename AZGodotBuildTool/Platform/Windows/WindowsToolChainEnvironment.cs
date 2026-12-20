@@ -15,7 +15,7 @@ internal sealed record WindowsToolChainEnvironment(
 
     public override string StandardOption(CppStandardVersion standard) => Standards[standard];
 
-    public override CompileUnit Complete(CompileUnit unit)
+    protected override CompileUnit CompleteCore(CompileUnit unit)
     {
         string project = Path.Combine(unit.BackendProjectDirectory, unit.BackendTarget + ".vcxproj");
         var key = (project, unit.Target.Configuration);
@@ -60,6 +60,18 @@ internal sealed record WindowsToolChainEnvironment(
             Definitions = settings.Definitions.Concat(unit.Definitions).Distinct(StringComparer.Ordinal).ToArray(),
             CompileOptions = options.Distinct(StringComparer.Ordinal).ToArray()
         };
+    }
+
+    protected override IReadOnlyList<string> CreateArguments(CompileUnit unit)
+    {
+        var args = new List<string> { CompilerPath };
+        args.AddRange(unit.CompileOptions);
+        args.AddRange(unit.Definitions.Select(definition => "/D" + definition));
+        args.AddRange(unit.IncludeDirectories.Distinct(StringComparer.OrdinalIgnoreCase).Select(path => "/I" + path));
+        args.AddRange(unit.SystemIncludeDirectories.Distinct(StringComparer.OrdinalIgnoreCase).Select(path => "/external:I" + path));
+        args.Add("/c");
+        args.Add(unit.SourceFile);
+        return args.AsReadOnly();
     }
 
     // MSBuild injects flags not present in File API defines. Read only the configured

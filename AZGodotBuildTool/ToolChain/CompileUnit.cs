@@ -18,4 +18,7 @@ internal sealed record CompileUnit(
     public required string BackendProjectDirectory { get; init; }
     public string? LanguageStandard { get; init; }
     public IReadOnlyList<string> CommandFragments { get; init; } = [];
+
+    // Compiler executable followed by individual arguments, without shell escaping.
+    public IReadOnlyList<string> Arguments { get; init; } = [];
 }
