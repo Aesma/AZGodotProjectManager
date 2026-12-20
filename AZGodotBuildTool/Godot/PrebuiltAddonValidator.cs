@@ -13,22 +13,9 @@ internal static class PrebuiltAddonValidator
             return 0;
         }
 
-        var comparer = StringComparer.OrdinalIgnoreCase;
-        var sourceManifests = libraries.Select(l => l.Manifest).ToHashSet(comparer);
-        string config = target.Configuration.ToLowerInvariant();
-        var features = new HashSet<string>(StringComparer.Ordinal)
-        {
-            target.PlatformName, target.Architecture, config, "pc", "64", "single", "threads",
-            "template", "template_" + config, target.Architecture == "arm64" ? "arm" : "x86"
-        };
-        if (target.Platform == DesktopPlatform.Linux)
-        {
-            features.Add("linuxbsd");
-        }
-        if (target.Platform == DesktopPlatform.MacOS)
-        {
-            features.Add("universal");
-        }
+        var sourceManifests = libraries.Select(l => l.Manifest).ToHashSet(BuildHostPlatform.Current.PathComparer);
+        var godot = BuildPlatform.Get(target.Platform).Godot;
+        var features = godot.GetFeatures(target);
 
         int count = 0;
         foreach (var manifest in FindManifests(addons))
@@ -40,15 +27,21 @@ internal static class PrebuiltAddonValidator
             var relative = Path.GetRelativePath(addons.FullName, manifest).Replace('\\', '/');
             string addon = relative[..relative.IndexOf('/')];
             string context = $"addon '{addon}' ({target.Feature}, res://addons/{relative})";
-            string? library = SelectLibrary(project.Root, manifest, features);
+            var (library, dependencies) = SelectLibrary(project.Root, manifest, features);
             if (library is null)
             {
                 throw new InvalidOperationException($"{context}: no matching library mapping or autodetected library.");
             }
-            if (!File.Exists(library) && !(target.Platform == DesktopPlatform.MacOS &&
-                library.EndsWith(".framework", StringComparison.Ordinal) && Directory.Exists(library)))
+            if (!godot.LibraryExists(library))
             {
                 throw new InvalidOperationException($"{context}: library file not found: {library}");
+            }
+            foreach (string dependency in dependencies)
+            {
+                if (!godot.LibraryExists(dependency))
+                {
+                    throw new InvalidOperationException($"{context}: dependency file not found: {dependency}");
+                }
             }
             count++;
         }
@@ -81,13 +74,16 @@ internal static class PrebuiltAddonValidator
         }
     }
 
-    private static string? SelectLibrary(string root, string manifest, HashSet<string> features)
+    private static (string? Library, string[] Dependencies) SelectLibrary(
+        string root, string manifest, HashSet<string> features)
     {
         string section = "", prefix = "";
         var mappings = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (string raw in File.ReadLines(manifest))
+        string[]? dependencies = null;
+        string[] lines = File.ReadAllLines(manifest);
+        for (int i = 0; i < lines.Length; i++)
         {
-            string line = raw.Trim();
+            string line = lines[i].Trim();
             if (line.Length == 0 || line[0] is ';' or '#')
             {
                 continue;
@@ -104,6 +100,14 @@ internal static class PrebuiltAddonValidator
                 continue;
             }
             string key = line[..equals].Trim().Trim('"');
+            // Dependencies use the first matching tag set, unlike the most-specific library.
+            if (section == "dependencies" && dependencies is null && Matches(key.Split('.'), features))
+            {
+                var value = lines.Skip(i + 1).Prepend(line[(equals + 1)..])
+                    .Where(part => !part.TrimStart().StartsWith(';') && !part.TrimStart().StartsWith('#'));
+                dependencies = ReadDependencies(manifest, key, string.Join('\n', value));
+                continue;
+            }
             if (section != "libraries" && !(section == "configuration" && key == "autodetect_library_prefix"))
             {
                 continue;
@@ -136,15 +140,17 @@ internal static class PrebuiltAddonValidator
         string Resolve(string path) => path.StartsWith("res://", StringComparison.Ordinal)
             ? Path.GetFullPath(path[6..], root) : Path.GetFullPath(path, directory);
 
+        string[] required = dependencies?.Select(Resolve).ToArray() ?? [];
+
         // Godot picks the first entry with the highest number of matching tags.
         string? selected = BestMatch(mappings, features);
         if (!string.IsNullOrEmpty(selected))
         {
-            return Resolve(selected);
+            return (Resolve(selected), required);
         }
         if (prefix.Length == 0)
         {
-            return null;
+            return (null, required);
         }
 
         string search = Resolve(prefix);
@@ -152,13 +158,35 @@ internal static class PrebuiltAddonValidator
         string stem = folder == search ? "" : Path.GetFileName(search);
         if (!Directory.Exists(folder))
         {
-            return null;
+            return (null, required);
         }
         var candidates = Directory.EnumerateFiles(folder)
             .Where(file => Path.GetFileName(file).StartsWith(stem, StringComparison.OrdinalIgnoreCase))
             .Select(file => KeyValuePair.Create(Path.GetFileNameWithoutExtension(Path.GetFileName(file)[stem.Length..]), file));
-        return BestMatch(candidates, features, StringSplitOptions.RemoveEmptyEntries);
+        return (BestMatch(candidates, features, StringSplitOptions.RemoveEmptyEntries), required);
     }
+
+    private static string[] ReadDependencies(string manifest, string key, string value)
+    {
+        try
+        {
+            // Only read this dictionary, which may span lines and be followed by more mappings.
+            var reader = new Utf8JsonReader(Encoding.UTF8.GetBytes(value), new JsonReaderOptions { AllowTrailingCommas = true });
+            using var document = JsonDocument.ParseValue(ref reader);
+            if (document.RootElement.ValueKind != JsonValueKind.Object)
+            {
+                throw new JsonException();
+            }
+            return document.RootElement.EnumerateObject().Select(property => property.Name).ToArray();
+        }
+        catch (JsonException error)
+        {
+            throw new InvalidOperationException($"{manifest}: expected a dependency dictionary for '{key}'.", error);
+        }
+    }
+
+    private static bool Matches(string[] tags, HashSet<string> features) =>
+        tags.All(tag => features.Contains(tag.Trim()));
 
     private static string? BestMatch(IEnumerable<KeyValuePair<string, string>> candidates, HashSet<string> features,
         StringSplitOptions options = StringSplitOptions.None)
@@ -168,7 +196,7 @@ internal static class PrebuiltAddonValidator
         foreach (var (key, value) in candidates)
         {
             var tags = key.Split('.', options);
-            if (tags.Length <= bestCount || !tags.All(tag => features.Contains(tag.Trim())))
+            if (tags.Length <= bestCount || !Matches(tags, features))
             {
                 continue;
             }

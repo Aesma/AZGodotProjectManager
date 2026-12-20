@@ -2,7 +2,8 @@ namespace AZGodotBuildTool;
 
 internal sealed class LinkEnvironment
 {
-    public string? RuntimeSearchPath { get; set; }
+    public List<string> RuntimeSearchPaths { get; } = [];
+    public List<string> RuntimeDependencies { get; } = [];
     public List<string> LibraryFiles { get; } = [];
     public List<string> SystemLibraries { get; } = [];
 
@@ -10,7 +11,8 @@ internal sealed class LinkEnvironment
 
     public LinkEnvironment(LinkEnvironment other)
     {
-        RuntimeSearchPath = other.RuntimeSearchPath;
+        RuntimeSearchPaths.AddRange(other.RuntimeSearchPaths);
+        RuntimeDependencies.AddRange(other.RuntimeDependencies);
         LibraryFiles.AddRange(other.LibraryFiles);
         SystemLibraries.AddRange(other.SystemLibraries);
     }

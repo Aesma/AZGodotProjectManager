@@ -5,9 +5,9 @@ internal sealed class BuildToolOptions(string? command)
     public string? Command { get; } = command;
     public bool Help { get; private set; }
     public DesktopPlatform? Platform { get; private set; }
-    public string? Architecture { get; private set; }
+    public Architecture? Architecture { get; private set; }
     public string Configuration { get; private set; } = "Debug";
-    public HashSet<ProjectFileFormat> Formats { get; } = [];
+    public List<string> Formats { get; } = [];
 
     [CommandLine("--help", "help")]
     [CommandLine("-h", "help", GlobalOnly = true)]
@@ -21,27 +21,24 @@ internal sealed class BuildToolOptions(string? command)
     [CommandLine("-Platform=")]
     private bool SetPlatform(string value)
     {
-        Platform = value switch
+        if (!DesktopPlatform.TryParse(value, out var platform))
         {
-            "windows" => DesktopPlatform.Windows,
-            "linux" => DesktopPlatform.Linux,
-            "macos" => DesktopPlatform.MacOS,
-            _ => null
-        };
-        return Platform.HasValue;
+            return false;
+        }
+        Platform = platform;
+        return true;
     }
 
     [CommandLine("--arch")]
     [CommandLine("-Arch=")]
     private bool SetArchitecture(string value)
     {
-        Architecture = value switch
+        if (!AZGodotBuildTool.Architecture.TryParse(value, out var architecture))
         {
-            "x64" or "x86_64" => "x86_64",
-            "arm64" => "arm64",
-            _ => null
-        };
-        return Architecture is not null;
+            return false;
+        }
+        Architecture = architecture;
+        return true;
     }
 
     [CommandLine("--config")]
@@ -57,31 +54,52 @@ internal sealed class BuildToolOptions(string? command)
     }
 
     [CommandLine("--ide")]
-    private bool AddIde(string value) => value is "vs" or "cmake" &&
-        AddFormat(value == "vs" ? "visualstudio" : value);
-
-    [CommandLine("-VisualStudio", nameof(ProjectFileFormat.VisualStudio))]
-    [CommandLine("-CMakefile", nameof(ProjectFileFormat.CMake))]
     [CommandLine("-ProjectFileFormat=")]
+    [CommandLine("-", CaptureName = true)]
     private bool AddFormat(string value)
     {
-        if (Command != "generate")
+        if (Command != "generate" || string.IsNullOrWhiteSpace(value))
         {
             return false;
         }
-        switch (value)
-        {
-            case "visualstudio":
-                Formats.Add(ProjectFileFormat.VisualStudio);
-                break;
-            case "cmake":
-                Formats.Add(ProjectFileFormat.CMake);
-                break;
-            case "visualstudiocode" or "xcode" or "rider":
-                throw new InvalidOperationException($"Project format '{value}' is not implemented.");
-            default:
-                return false;
-        }
+        Formats.Add(value);
         return true;
+    }
+
+    public BuildTarget GetTarget()
+    {
+        var platform = Platform ?? BuildHostPlatform.Current.Platform;
+        var policy = BuildPlatform.Get(platform);
+        var target = new BuildTarget(platform, Architecture ?? policy.DefaultArchitecture, Configuration);
+        policy.ValidateTarget(target);
+        return target;
+    }
+
+    public IReadOnlySet<ProjectFileFormat> ResolveFormats(BuildToolChain toolChain)
+    {
+        var formats = new HashSet<ProjectFileFormat>();
+        var target = toolChain.Target;
+        var backend = new ProjectFileFormat(toolChain.BackendName);
+        if (Command == "generate")
+        {
+            foreach (string name in Formats)
+            {
+                if (!ProjectGeneratorFactory.TryParse(name, out var format))
+                {
+                    throw new InvalidOperationException($"Unknown project format '{name}'.");
+                }
+                formats.Add(format);
+            }
+            if (formats.Count == 0)
+            {
+                formats.Add(target.IsNative ? BuildHostPlatform.Current.DefaultProjectFileFormat : backend);
+            }
+        }
+        if (!target.IsNative && !formats.SetEquals([backend]))
+        {
+            throw new InvalidOperationException(
+                $"Use generate --ide {backend.Name.ToLowerInvariant()} for {target.Key} on this host; build or clean on {target.Key}.");
+        }
+        return formats;
     }
 }

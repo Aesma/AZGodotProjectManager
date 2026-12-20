@@ -8,12 +8,12 @@ internal sealed class NativeModule(string root)
     public List<string> Headers { get; } = [];
     public List<string> Sources { get; } = [];
 
-    public CppCompileEnvironment CreateCompileEnvironment(CppCompileEnvironment global, ModuleRules rules,
+    public CppCompileEnvironment CreateCompileEnvironment(CppCompileEnvironment productEnvironment, ModuleRules rules,
         NativeBuildPlan plan)
     {
-        var environment = new CppCompileEnvironment(global)
+        var environment = new CppCompileEnvironment(productEnvironment)
         {
-            CppStandard = CppCompileEnvironment.ValidateStandard(rules.CppStandard ?? global.CppStandard, RulesFile)
+            CppStandard = CppCompileEnvironment.ValidateStandard(rules.CppStandard ?? productEnvironment.CppStandard, RulesFile)
         };
         var includes = environment.IncludeDirectories;
         includes.Add(Root);
@@ -53,13 +53,6 @@ internal sealed class NativeModule(string root)
         return environment;
     }
 
-    public string ResolvePath(string path, BuildTarget target)
-    {
-        // A Unix SDK path in a target rule must stay a Unix path when generating on Windows.
-        if (BuildHostPlatform.Current.Platform == DesktopPlatform.Windows && path.StartsWith('/') && target.Platform != DesktopPlatform.Windows)
-        {
-            return path;
-        }
-        return Path.GetFullPath(path, Root);
-    }
+    public string ResolvePath(string path, BuildTarget target) =>
+        BuildPlatform.Get(target.Platform).Paths.Resolve(path, Root);
 }

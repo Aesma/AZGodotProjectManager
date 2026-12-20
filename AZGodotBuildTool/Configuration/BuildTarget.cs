@@ -1,17 +1,10 @@
 namespace AZGodotBuildTool;
 
-public enum DesktopPlatform
-{
-    Windows,
-    Linux,
-    MacOS
-}
-
-public sealed record BuildTarget(DesktopPlatform Platform, string Architecture, string Configuration)
+public sealed record BuildTarget(DesktopPlatform Platform, Architecture Architecture, string Configuration)
 {
     internal bool IsNative => Platform == BuildHostPlatform.Current.Platform &&
         Architecture == BuildHostPlatform.Current.Architecture;
-    internal string PlatformName => Platform.ToString().ToLowerInvariant();
+    internal string PlatformName => Platform.Name.ToLowerInvariant();
     internal string Key => $"{PlatformName}-{Architecture}";
     internal string Feature => $"{PlatformName}.{Configuration.ToLowerInvariant()}.{Architecture}";
     internal string Extension => BuildPlatform.Get(Platform).BinaryExtension;

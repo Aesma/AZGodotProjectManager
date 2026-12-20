@@ -1,23 +1,30 @@
 namespace AZGodotBuildTool;
 
-// A snapshot for one target configuration. Libraries and modules retain their discovery identities.
 internal sealed record IdeBuildSettings(
     BuildTarget Target,
-    string Compiler,
-    CppStandardVersion CppStandard,
-    string StandardOption,
-    IReadOnlyDictionary<NativeLibrary, IdeProjectSettings> Projects,
-    IReadOnlyDictionary<NativeModule, IdeModuleSettings> Modules);
+    ToolChainEnvironment Environment,
+    IReadOnlyDictionary<NativeLibrary, IdeProjectSettings> Projects)
+{
+    public static IdeBuildSettings Create(NativeBuildPlan plan, CompilationModel model)
+    {
+        if (plan.Target != model.Target)
+        {
+            throw new InvalidOperationException($"Compilation model does not match {plan.Target.Feature}.");
+        }
 
-internal sealed record IdeProjectSettings(
-    string TargetName,
-    string PlatformToolset,
-    string SdkVersion,
-    string IncludeDirectories,
-    string Definitions);
-
-internal sealed record IdeModuleSettings(
-    IReadOnlyList<string> IncludeDirectories,
-    IReadOnlyList<string> Definitions,
-    CppStandardVersion CppStandard,
-    string StandardOption);
+        // Project files represent independent libraries. In particular, a shared module
+        // must use the exporting target of its own library, not a merged deployment.
+        var products = model.Units.ToLookup(unit => unit.Product);
+        var projects = new Dictionary<NativeLibrary, IdeProjectSettings>();
+        foreach (var (library, product) in plan.StandaloneProducts)
+        {
+            var units = products[product].ToLookup(unit => unit.Module);
+            var project = units[null].SingleOrDefault()
+                ?? throw new InvalidOperationException($"Missing product settings for {product.TargetName} ({model.Target.Feature}).");
+            var modules = library.Modules.ToDictionary(module => module,
+                module => IdeModuleSettings.Create(plan, project, module, units[module]));
+            projects.Add(library, new IdeProjectSettings(project, modules.AsReadOnly()));
+        }
+        return new IdeBuildSettings(model.Target, model.Environment, projects.AsReadOnly());
+    }
+}

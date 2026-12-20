@@ -1,10 +1,7 @@
 namespace AZGodotBuildTool;
 
-internal enum ProjectFileFormat
+// Factories resolve aliases to a canonical name before requests are deduplicated.
+internal readonly partial record struct ProjectFileFormat(string Name)
 {
-    CMake,
-    VisualStudio,
-    VisualStudioCode,
-    Xcode,
-    Rider
+    public override string ToString() => Name;
 }

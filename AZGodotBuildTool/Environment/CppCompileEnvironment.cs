@@ -1,18 +1,9 @@
 namespace AZGodotBuildTool;
 
-public enum CppStandardVersion
-{
-    Cpp17,
-    Cpp20,
-    Cpp23,
-    Latest,
-    Default = Cpp23,
-    Minimum = Cpp17
-}
-
 internal sealed class CppCompileEnvironment
 {
     public CppStandardVersion CppStandard { get; set; } = CppStandardVersion.Default;
+    public string? ExportDefinition { get; set; }
     public bool UseStaticCrt { get; set; }
     public List<string> IncludeDirectories { get; } = [];
     public List<string> Definitions { get; } = [];
@@ -22,6 +13,7 @@ internal sealed class CppCompileEnvironment
     public CppCompileEnvironment(CppCompileEnvironment other)
     {
         CppStandard = other.CppStandard;
+        ExportDefinition = other.ExportDefinition;
         UseStaticCrt = other.UseStaticCrt;
         IncludeDirectories.AddRange(other.IncludeDirectories);
         Definitions.AddRange(other.Definitions);

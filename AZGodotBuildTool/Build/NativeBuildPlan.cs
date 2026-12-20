@@ -5,13 +5,14 @@ internal sealed class NativeBuildPlan
     // Discovery objects are shared across configurations. All target-dependent data lives in the plan.
     private readonly IReadOnlyDictionary<NativeModule, ModuleRules> rules;
     private readonly Dictionary<string, NativeModule> modules;
-    private readonly Dictionary<NativeModule, CppCompileEnvironment> compileEnvironments = [];
+    private readonly Dictionary<(NativeProduct Product, NativeModule? Module), CppCompileEnvironment> compileEnvironments = [];
     private readonly Dictionary<NativeProduct, LinkEnvironment> linkEnvironments = [];
     private readonly Dictionary<NativeModule, string?> registrationSources = [];
 
     public TargetRules TargetRules { get; }
     public BuildTarget Target => TargetRules.Target;
     public List<NativeProduct> Products { get; } = [];
+    public IReadOnlyDictionary<NativeLibrary, NativeProduct> StandaloneProducts { get; }
     public List<NativeProduct> Deployment { get; } = [];
     public CppCompileEnvironment GlobalCompileEnvironment { get; }
     public LinkEnvironment GlobalLinkEnvironment { get; }
@@ -19,22 +20,24 @@ internal sealed class NativeBuildPlan
     private NativeBuildPlan(BuildTarget target, IReadOnlyDictionary<NativeModule, ModuleRules> rules,
         List<NativeLibrary> libraries)
     {
-        TargetRules = new TargetRules(target);
+        var platform = BuildPlatform.Get(target.Platform);
+        TargetRules = platform.CreateTargetRules(target);
         this.rules = rules;
         modules = libraries.SelectMany(library => library.Modules).ToDictionary(m => m.Name, StringComparer.OrdinalIgnoreCase);
 
+        StandaloneProducts = CreateProducts(libraries);
         GlobalCompileEnvironment = CreateGlobalCompileEnvironment();
         GlobalLinkEnvironment = CreateGlobalLinkEnvironment();
-        BuildPlatform.Get(target.Platform).SetUpEnvironment(TargetRules, GlobalCompileEnvironment, GlobalLinkEnvironment);
-        // Resolve includes in their original order so missing dependencies report the same requester first.
-        foreach (var module in modules.Values)
-        {
-            compileEnvironments.Add(module, module.CreateCompileEnvironment(GlobalCompileEnvironment, rules[module], this));
-        }
-
-        CreateProducts(libraries);
+        platform.SetUpEnvironment(TargetRules, GlobalCompileEnvironment, GlobalLinkEnvironment);
         foreach (var product in Products)
         {
+            var productEnvironment = product.CreateCompileEnvironment(GlobalCompileEnvironment);
+            compileEnvironments.Add((product, null), productEnvironment);
+            foreach (var module in product.Modules)
+            {
+                var environment = module.CreateCompileEnvironment(productEnvironment, rules[module], this);
+                compileEnvironments.Add((product, module), environment);
+            }
             linkEnvironments.Add(product, product.CreateLinkEnvironment(GlobalLinkEnvironment, this));
         }
     }
@@ -50,7 +53,9 @@ internal sealed class NativeBuildPlan
     private static LinkEnvironment CreateGlobalLinkEnvironment() => new();
 
     public ModuleRules GetRules(NativeModule module) => rules[module];
-    public CppCompileEnvironment GetCompileEnvironment(NativeModule module) => compileEnvironments[module];
+    // The product entry owns register_types.cpp. Shared modules have one entry per consuming binary.
+    public CppCompileEnvironment GetCompileEnvironment(NativeProduct product, NativeModule? module = null) =>
+        compileEnvironments[(product, module)];
     public LinkEnvironment GetLinkEnvironment(NativeProduct product) => linkEnvironments[product];
     public string? GetRegistrationSource(NativeModule module) => registrationSources.GetValueOrDefault(module);
     public void SetRegistrationSource(NativeModule module, string? source) => registrationSources[module] = source;
@@ -64,7 +69,7 @@ internal sealed class NativeBuildPlan
         return dependency;
     }
 
-    private void CreateProducts(List<NativeLibrary> libraries)
+    private IReadOnlyDictionary<NativeLibrary, NativeProduct> CreateProducts(List<NativeLibrary> libraries)
     {
         var dependencies = modules.Values.ToDictionary(module => module, module => rules[module].PublicDependencies
             .Concat(rules[module].PrivateDependencies).Select(name => ResolveDependency(module, name)).ToHashSet());
@@ -92,6 +97,7 @@ internal sealed class NativeBuildPlan
             }
             Deployment.Add(active);
         }
+        return standalone.AsReadOnly();
     }
 
     private static void CheckForCycles(Dictionary<NativeModule, HashSet<NativeModule>> dependencies)

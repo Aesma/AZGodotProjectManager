@@ -1,33 +1,30 @@
 namespace AZGodotBuildTool;
 
-internal abstract class BuildPlatform(DesktopPlatform platform)
+internal abstract class BuildPlatform(DesktopPlatform platform, Architecture crossDefault, params Architecture[] others)
 {
-    private static readonly BuildPlatform Windows = new WindowsPlatform();
-    private static readonly BuildPlatform Linux = new LinuxPlatform();
-    private static readonly BuildPlatform Mac = new MacPlatform();
+    public static BuildPlatform Get(DesktopPlatform platform) =>
+        BuildPlatformFactory.Platforms.TryGetValue(platform.Name, out var registered)
+            ? registered
+            : throw new InvalidOperationException($"Unregistered platform '{platform}'.");
 
-    public static BuildPlatform Get(DesktopPlatform platform) => platform switch
-    {
-        DesktopPlatform.Windows => Windows,
-        DesktopPlatform.Linux => Linux,
-        // Preserve the .dylib fallback for numeric platform tags read from existing manifests.
-        _ => Mac
-    };
-
-    private bool IsHostPlatform => platform == BuildHostPlatform.Current.Platform;
-    protected virtual string DefaultCrossArchitecture => "x86_64";
-    public string DefaultArchitecture => IsHostPlatform
-        ? BuildHostPlatform.Current.Architecture : DefaultCrossArchitecture;
-    public virtual bool SupportsVisualStudio => false;
+    public DesktopPlatform Platform { get; } = platform;
+    public IReadOnlyList<Architecture> Architectures { get; } = [crossDefault, .. others];
+    public Architecture DefaultArchitecture => Platform == BuildHostPlatform.Current.Platform
+        ? BuildHostPlatform.Current.Architecture : crossDefault;
     public abstract string BinaryExtension { get; }
-    public virtual bool UseStaticCrt => false;
-    public virtual string? RuntimeSearchPath => null;
+    public abstract PlatformPath Paths { get; }
+    public abstract GodotPlatform Godot { get; }
+    public abstract PlatformProjectGenerator ProjectGenerator { get; }
 
-    public virtual void ValidateTarget(BuildTarget target) { }
-
-    public virtual void SetUpEnvironment(TargetRules targetRules, CppCompileEnvironment compile, LinkEnvironment link)
+    public virtual void ValidateTarget(BuildTarget target)
     {
-        compile.UseStaticCrt = UseStaticCrt;
-        link.RuntimeSearchPath = RuntimeSearchPath;
+        if (target.Platform != Platform || !Architectures.Contains(target.Architecture))
+        {
+            throw new InvalidOperationException($"Unsupported target '{target.Key}'. {Platform} supports {string.Join(", ", Architectures)}.");
+        }
     }
+
+    public abstract TargetRules CreateTargetRules(BuildTarget target);
+    public abstract void SetUpEnvironment(TargetRules rules, CppCompileEnvironment compile, LinkEnvironment link);
+    public abstract BuildToolChain CreateToolChain(BuildTarget target);
 }

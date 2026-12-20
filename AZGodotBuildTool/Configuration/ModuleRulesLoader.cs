@@ -1,6 +1,5 @@
 using System.Diagnostics;
 using System.Reflection;
-using System.Runtime.Loader;
 using System.Xml.Linq;
 
 namespace AZGodotBuildTool;
@@ -78,7 +77,8 @@ internal static class ModuleRulesLoader
         {
             throw new InvalidOperationException($"Failed to compile {targetName} module rules.");
         }
-        return AssemblyLoadContext.Default.LoadFromAssemblyPath(
-            Path.Combine(folder, "bin", "Release", "net10.0", name + ".dll"));
+        // The on-disk assembly is shared by host. Keep rule statics and file handles local to this evaluation.
+        string assembly = Path.Combine(folder, "bin", "Release", "net10.0", name + ".dll");
+        return Assembly.Load(File.ReadAllBytes(assembly));
     }
 }

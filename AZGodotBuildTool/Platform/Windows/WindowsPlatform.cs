@@ -1,16 +1,19 @@
 namespace AZGodotBuildTool;
 
-internal sealed class WindowsPlatform() : BuildPlatform(DesktopPlatform.Windows)
+internal sealed class WindowsPlatform() : BuildPlatform(DesktopPlatform.Windows, Architecture.X64)
 {
-    public override bool SupportsVisualStudio => true;
     public override string BinaryExtension => ".dll";
-    public override bool UseStaticCrt => true;
+    public override PlatformPath Paths { get; } = new(path =>
+        path.Length >= 3 && char.IsAsciiLetter(path[0]) && path[1] == ':' && path[2] is '/' or '\\' ||
+        path.StartsWith(@"\\", StringComparison.Ordinal) || path.StartsWith("//", StringComparison.Ordinal), "Win64");
+    public override GodotPlatform Godot { get; } = new WindowsGodotPlatform();
+    public override PlatformProjectGenerator ProjectGenerator { get; } = new WindowsProjectGenerator();
 
-    public override void ValidateTarget(BuildTarget target)
+    public override TargetRules CreateTargetRules(BuildTarget target) => new WindowsTargetRules(target);
+    public override BuildToolChain CreateToolChain(BuildTarget target) => new WindowsToolChain(target);
+
+    public override void SetUpEnvironment(TargetRules rules, CppCompileEnvironment compile, LinkEnvironment link)
     {
-        if (target.Architecture != "x86_64")
-        {
-            throw new InvalidOperationException("The Windows backend currently supports x64.");
-        }
+        compile.UseStaticCrt = ((WindowsTargetRules)rules).UseStaticCrt;
     }
 }

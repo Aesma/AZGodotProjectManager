@@ -2,23 +2,19 @@ using System.Runtime.InteropServices;
 
 namespace AZGodotBuildTool;
 
-internal sealed class BuildHostPlatform
+internal abstract class BuildHostPlatform(DesktopPlatform platform)
 {
-    public static BuildHostPlatform Current { get; } = new();
+    public static BuildHostPlatform Current => BuildPlatformFactory.Host;
 
-    private BuildHostPlatform() { }
+    public DesktopPlatform Platform { get; } = platform;
+    internal abstract bool IsCurrent { get; }
+    public abstract ProjectFileFormat DefaultProjectFileFormat { get; }
+    public virtual string ExecutableSuffix => "";
+    public virtual StringComparer PathComparer => StringComparer.Ordinal;
 
-    public DesktopPlatform Platform => OperatingSystem.IsWindows() ? DesktopPlatform.Windows
-        : OperatingSystem.IsLinux() ? DesktopPlatform.Linux
-        : OperatingSystem.IsMacOS() ? DesktopPlatform.MacOS
-        : throw new InvalidOperationException("AZGodotBuildTool supports Windows, Linux and macOS.");
-    public string Architecture => RuntimeInformation.ProcessArchitecture switch
-    {
-        System.Runtime.InteropServices.Architecture.X64 => "x86_64",
-        System.Runtime.InteropServices.Architecture.Arm64 => "arm64",
-        var other => throw new InvalidOperationException($"Unsupported architecture: {other}")
-    };
-
-    public ProjectFileFormat DefaultProjectFileFormat => Platform == DesktopPlatform.Windows
-        ? ProjectFileFormat.VisualStudio : ProjectFileFormat.CMake;
+    // The process can run under emulation, so OSArchitecture alone is insufficient.
+    public Architecture Architecture =>
+        Architecture.TryParse(RuntimeInformation.ProcessArchitecture.ToString(), out var architecture)
+            ? architecture
+            : throw new InvalidOperationException($"Unsupported process architecture: {RuntimeInformation.ProcessArchitecture}.");
 }

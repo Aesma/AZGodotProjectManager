@@ -15,6 +15,7 @@ internal static class CommandLineArguments
         var bindings = typeof(BuildToolOptions).GetMethods(BindingFlags.Instance | BindingFlags.NonPublic)
             .SelectMany(method => method.GetCustomAttributes<CommandLineAttribute>(),
                 (method, option) => (Option: option, Apply: method.CreateDelegate<Func<string, bool>>(options)))
+            .OrderBy(entry => entry.Option.CaptureName)
             .ToArray();
 
         for (int i = 0; i < arguments.Length; i++)
@@ -38,7 +39,11 @@ internal static class CommandLineArguments
 
             string? separateValue = null;
             string? value = binding.Option.FixedValue;
-            if (binding.Option.InlineValue)
+            if (binding.Option.CaptureName)
+            {
+                value = argument[1..];
+            }
+            else if (binding.Option.InlineValue)
             {
                 value = argument[(argument.IndexOf('=') + 1)..];
             }
