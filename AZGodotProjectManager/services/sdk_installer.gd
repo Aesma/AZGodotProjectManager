@@ -1,6 +1,8 @@
 extends Node
 
-const Projects = preload("res://scripts/projects.gd")
+const SDK = preload("res://services/godot/godot_cpp_sdk.gd")
+const GodotVersion = preload("res://services/godot/godot_version.gd")
+
 signal finished(path: String, error: String)
 signal progress(message: String)
 var request: HTTPRequest
@@ -12,12 +14,12 @@ var busy := false
 func start(parent: String, version: String) -> void:
 	if busy:
 		return
-	if version != Projects.SDK_TAG or not DirAccess.dir_exists_absolute(parent):
+	if version != SDK.TAG or not DirAccess.dir_exists_absolute(parent):
 		finished.emit("", "Select a supported version and an existing folder.")
 		return
 	destination = parent.path_join("godot-cpp-" + version)
 	if DirAccess.dir_exists_absolute(destination) or FileAccess.file_exists(destination):
-		if Projects.sdk_valid(destination):
+		if SDK.valid(destination):
 			finished.emit(destination, "")
 		else:
 			finished.emit("", "The destination already exists. Select a different folder.")
@@ -31,7 +33,7 @@ func start(parent: String, version: String) -> void:
 	request.download_file = archive
 	request.timeout = 120
 	request.request_completed.connect(_received, CONNECT_ONE_SHOT)
-	var err := request.request(Projects.SDK_URL)
+	var err := request.request(SDK.URL)
 	if err != OK:
 		_complete(tr("Could not start download: %s") % error_string(err))
 
@@ -78,8 +80,8 @@ static func extract(tree: SceneTree, zip_path: String, stage: String, dest: Stri
 		if count % 48 == 0:
 			await tree.process_frame
 	zip.close()
-	if not Projects.sdk_valid(stage):
-		return TranslationServer.translate("The archive is missing CMakeLists.txt or a supported Godot API (%s).") % Projects.api_range_text()
+	if not SDK.valid(stage):
+		return TranslationServer.translate("The archive is missing CMakeLists.txt or a supported Godot API (%s).") % GodotVersion.api_range_text()
 	if DirAccess.dir_exists_absolute(dest) or DirAccess.rename_absolute(stage, dest) != OK:
 		return TranslationServer.translate("Could not install to %s") % dest
 	return ""

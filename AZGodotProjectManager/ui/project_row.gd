@@ -2,6 +2,10 @@ extends PanelContainer
 
 const UI = preload("res://ui/ui.gd")
 const Mark = preload("res://ui/mark.gd")
+const ProjectInfo = preload("res://models/project_info.gd")
+const ProjectRecord = preload("res://models/project_record.gd")
+const Status = ProjectRecord.BuildStatus
+
 signal selected(root: String)
 signal open_requested(root: String)
 signal enable_requested(root: String)
@@ -9,7 +13,7 @@ var root: String
 var active := false
 var toggle: CheckBox
 
-func setup(info: Dictionary, state: String, current: bool) -> void:
+func setup(info: ProjectInfo, status: ProjectRecord.BuildStatus, current: bool) -> void:
 	root = info.root
 	active = current
 	focus_mode = Control.FOCUS_ALL
@@ -73,29 +77,7 @@ func setup(info: Dictionary, state: String, current: bool) -> void:
 	right.add_theme_constant_override("separation", 7)
 	right.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	line.add_child(right)
-	if state == "plain" or state == "native":
-		toggle = CheckBox.new()
-		toggle.text = "Enable C++" if state == "plain" else "Set up C++ build"
-		toggle.size_flags_horizontal = Control.SIZE_SHRINK_END
-		toggle.mouse_filter = Control.MOUSE_FILTER_STOP
-		toggle.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
-		toggle.pressed.connect(func(): enable_requested.emit(root))
-		right.add_child(toggle)
-	elif state == "failed":
-		var retry := UI.button("C++ build failed · Retry", func(): enable_requested.emit(root))
-		retry.size_flags_horizontal = Control.SIZE_SHRINK_END
-		retry.add_theme_color_override("font_color", UI.WARN)
-		right.add_child(retry)
-	else:
-		var captions := {
-			"enabled": "✓  C++ enabled",
-			"queued": "C++ build queued…",
-			"building": "Enabling C++…",
-			"missing": "Project unavailable"
-		}
-		var status := UI.label(captions.get(state, state), 14, UI.GREEN if state == "enabled" else UI.MUTED)
-		status.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-		right.add_child(status)
+	_add_status(right, info, status)
 	var date := (
 		Time.get_datetime_string_from_unix_time(info.time + Time.get_time_zone_from_system().bias * 60, true).left(16)
 		if info.time
@@ -104,6 +86,41 @@ func setup(info: Dictionary, state: String, current: bool) -> void:
 	var details := UI.label("   ".join(PackedStringArray([info.version, date])).strip_edges(), 14, UI.MUTED)
 	details.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	right.add_child(details)
+
+func _add_status(right: VBoxContainer, info: ProjectInfo, status: ProjectRecord.BuildStatus) -> void:
+	var caption := ""
+	var color := UI.MUTED
+	if info.availability != ProjectInfo.Availability.AVAILABLE:
+		caption = "Project unavailable"
+	elif status == Status.BUILDING:
+		caption = "Enabling C++…"
+	elif status == Status.QUEUED:
+		caption = "C++ build queued…"
+	elif status == Status.FAILED:
+		var retry := UI.button("C++ build failed · Retry", func(): enable_requested.emit(root))
+		retry.size_flags_horizontal = Control.SIZE_SHRINK_END
+		retry.add_theme_color_override("font_color", UI.WARN)
+		right.add_child(retry)
+		return
+	elif info.native_status == ProjectInfo.NativeStatus.MANAGED:
+		caption = "✓  C++ enabled"
+		color = UI.GREEN
+	else:
+		toggle = CheckBox.new()
+		toggle.text = "Enable C++" if info.native_status == ProjectInfo.NativeStatus.PLAIN else "Set up C++ build"
+		toggle.size_flags_horizontal = Control.SIZE_SHRINK_END
+		toggle.mouse_filter = Control.MOUSE_FILTER_STOP
+		toggle.mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+		toggle.pressed.connect(func(): enable_requested.emit(root))
+		right.add_child(toggle)
+		return
+	var label := UI.label(caption, 14, color)
+	label.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	right.add_child(label)
+
+func set_active(value: bool) -> void:
+	active = value
+	_style()
 
 func _style(hover := false) -> void:
 	var fill := Color("#373737") if active else (Color("#2d2d2d") if hover else UI.LIST)
