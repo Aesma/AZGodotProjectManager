@@ -17,11 +17,11 @@ The language button in the upper right shows the current language. Use it to swi
 
 C++ builds require the .NET 10 SDK, CMake 3.21 or newer, Python 3, and the native tools for the target platform.
 
-| Target | Native tools | Verified with NativeDemo |
+| Target | Example toolchains | NativeDemo verification |
 | --- | --- | --- |
-| Windows x64 | MSVC C++ build tools, Windows SDK, Visual Studio CMake generator | Debug and Release builds, plus the exported Release game |
-| Linux x64 / arm64 | Ninja and GCC or Clang | Game and addon run in Godot on x64 Debug |
-| macOS arm64 / x64 | Ninja, Apple Clang, macOS SDK | CMake projects generated for both architectures. Native builds and runs are unverified. |
+| Windows x64 | MSVC, Windows SDK, Visual Studio generator or Ninja | Debug built with the VS generator and Release with Ninja |
+| Linux x64 / arm64 | GCC or Clang, Makefiles or Ninja | Native builds on Linux remain unverified for this version |
+| macOS arm64 / x64 | Apple Clang, macOS SDK, Makefiles or Ninja | Cross-platform project export tested. Native builds and runs remain unverified. |
 
 1. If you run the manager from source, build its C# tool once from the repository root. The Windows package already includes the tool in `BuildTool/`.
 
@@ -45,7 +45,7 @@ C++ builds require the .NET 10 SDK, CMake 3.21 or newer, Python 3, and the nativ
 
 **Prepare the dependencies.** Build the CLI with the `dotnet build` command above. The demo looks for godot-cpp at `examples/NativeDemo/.build/godot-cpp/`. To reuse an existing checkout, set `godot_cpp_path` under `[AZGodotBuildTool]` in the demo's `project.godot`.
 
-SQLite is a dependency of the demo's `GameData` module. On Windows, supply the SQLite header and its matching x64 import library and DLL at these paths relative to `examples/NativeDemo/`. If your SQLite DLL package provides a definition file, create the import library in an MSVC developer shell with `lib /machine:x64 /name:sqlite3.dll /def:sqlite3.def /out:sqlite3.lib`.
+SQLite is a dependency of the demo's `GameData` module. On Windows, supply the SQLite header, import library and DLL for the target architecture and toolchain. The following paths are relative to `examples/NativeDemo/` for x64. If your SQLite DLL package provides a definition file, create the import library in an MSVC developer shell with `lib /machine:x64 /name:sqlite3.dll /def:sqlite3.def /out:sqlite3.lib`.
 
 ```text
 ThirdParty/SQLite/include/sqlite3.h
@@ -53,7 +53,7 @@ ThirdParty/SQLite/lib/Win64/sqlite3.lib
 ThirdParty/SQLite/bin/Win64/sqlite3.dll
 ```
 
-On Linux, install the SQLite development headers and library. On macOS, the demo uses SQLite from the system SDK.
+For other Windows architectures, replace both occurrences of `Win64` with `WinArm64` (ARM64), `Win32` (x86) or `WinArm32` (ARM32). On Linux, install the SQLite development headers and library. On macOS, the demo uses SQLite from the system SDK.
 
 **Build both native libraries.** From the repository root, run the following commands.
 
@@ -74,11 +74,36 @@ dotnet ../../AZGodotBuildTool/bin/Debug/net10.0/AZGodotBuildTool.dll generate --
 
 Open `NativeDemo.AZGodotBuildTool.sln`. Build, Clean, and Rebuild invoke the same project-level CLI for the selected configuration. Each build picks up new source files. Run `generate` again to show them in the IDE tree.
 
-Use `generate --ide cmake` for a CMake project. You can generate inputs for another platform, for example with `generate --ide cmake --platform macos --arch arm64` on Windows. Compile on a host matching the target OS and architecture. Native Linux and macOS generation also produces `compile_commands.json`.
+#### Selecting a toolchain
+
+The default target is the current OS in Debug. When you omit toolchain options, CMake selects the generator, compiler, target architecture and SDK using its defaults and environment. The project requests C++23 by default. `Latest` uses the highest standard supported by both CMake and the compiler. On Windows, the runtime library follows CMake and godot-cpp by default.
+
+| Option | Equivalent form | Purpose |
+| --- | --- | --- |
+| `--compiler` | `-Compiler=` | C++ compiler name or executable path |
+| `--generator` | `-Generator=` | CMake generator name |
+| `--toolset` | `-Toolset=` | Toolset for a generator supporting `-T` |
+| `--toolchain-file` | `-ToolchainFile=` | CMake toolchain file |
+
+Relative compiler and toolchain file paths start at the Godot project root. The examples omit the `dotnet …/AZGodotBuildTool.dll` prefix.
+
+```text
+generate -VisualStudio -VSCode -Generator=Ninja -Compiler=MSVC
+build --compiler clang-cl
+build --generator Ninja --compiler clang++
+build -Platform=Linux -Arch=arm64 -ToolchainFile=LinuxArm64.cmake
+generate --ide cmake --platform macos --arch arm64
+```
+
+`--ide` chooses the project format. `--generator` chooses the CMake build backend. VS and VS Code tasks forward explicit selections. For Ninja with MSVC, launch your IDE or CLI from a configured developer shell. The Visual Studio generator needs the ClangCL toolset for `clang-cl`. Each combination requires a compatible compiler, SDK and third-party libraries.
+
+Use `generate --ide cmake` to export a foreign target without configuring it locally. Specify a cross toolchain to configure or build on the current host. The detected target must match your request. Ninja and Makefile generators also produce a native `compile_commands.json`.
+
+Each toolchain has its own build tree. When you specify a toolchain, `clean` and `rebuild` clean the selected tree. A scoped `clean` removes shared outputs only if that toolchain owns the current deployment.
 
 #### Visual Studio Code
 
-On a Windows, Linux or macOS host matching the target, run the following from `examples/NativeDemo/`. Install the Microsoft C/C++ extension (`ms-vscode.cpptools`) for IntelliSense. VS Code uses the same native build tools listed above.
+On a Windows, Linux or macOS host with the required build environment, run the following from `examples/NativeDemo/`. Install the Microsoft C/C++ extension (`ms-vscode.cpptools`) for IntelliSense. VS Code uses the same native build tools listed above.
 
 ```shell
 dotnet ../../AZGodotBuildTool/bin/Debug/net10.0/AZGodotBuildTool.dll generate --ide vscode

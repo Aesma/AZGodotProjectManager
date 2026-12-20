@@ -61,7 +61,8 @@ internal static class CommandLineArguments
                 value = separateValue;
             }
 
-            if (!binding.Apply(value.ToLowerInvariant()))
+            // Compiler paths and generator/toolset names are case sensitive.
+            if (string.IsNullOrWhiteSpace(value) || !binding.Apply(value))
             {
                 if (options.Command is null)
                 {
@@ -75,7 +76,7 @@ internal static class CommandLineArguments
 
     private static InvalidOperationException UnknownOption(string argument, string? value)
     {
-        string suffix = value is null ? "" : " " + value.ToLowerInvariant();
+        string suffix = value is null ? "" : " " + value;
         return new InvalidOperationException($"Unknown option: {argument}{suffix}. See AZGodotBuildTool --help.");
     }
 }

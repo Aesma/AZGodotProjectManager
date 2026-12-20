@@ -5,20 +5,19 @@ namespace AZGodotBuildTool;
 internal static class CMakeProjectGenerator
 {
     public static string WriteProject(GodotProject project, NativeBuildPlan plan, GodotCppSDK sdk,
-        CMakeToolChain toolChain, CMakeTargetMap targetMap)
+        CMakeToolChain toolChain, CMakeTargetMap targetMap, string identity)
     {
         var target = plan.Target;
-        var source = BuildPaths.CMakeDirectory(project, target);
+        var source = BuildPaths.CMakeDirectory(project, target, identity);
         var paths = BuildPlatform.Get(target.Platform).Paths;
         var cmake = new StringBuilder();
         string root = Path.GetRelativePath(source, project.Root).Replace('\\', '/');
         cmake.AppendLine("cmake_minimum_required(VERSION 3.21)");
         cmake.AppendLine($"get_filename_component(AZGODOTBUILDTOOL_ROOT \"${{CMAKE_CURRENT_LIST_DIR}}/{root}\" ABSOLUTE)");
         cmake.AppendLine($"set(AZGODOTBUILDTOOL_GODOT_CPP {CMakeToolChain.Quote(sdk.SourceDirectory.Replace('\\', '/'))} CACHE PATH \"godot-cpp source directory\")");
-        cmake.AppendLine($"set(CMAKE_BUILD_TYPE {target.Configuration} CACHE STRING \"Build configuration\")");
-        toolChain.WritePlatformSettings(cmake, plan.TargetRules);
-        cmake.AppendLine("project(AzNative LANGUAGES CXX)");
-        toolChain.WriteToolChainSettings(cmake, plan);
+        CMakeToolChainProbe.WriteConfiguration(cmake, toolChain, plan.TargetRules, probe: false);
+        cmake.AppendLine("set(CMAKE_EXPORT_COMPILE_COMMANDS ON)");
+        CMakeToolChain.WriteStandardMappings(cmake, plan);
         cmake.AppendLine($"set(GODOTCPP_API_VERSION {project.ApiVersion} CACHE STRING \"\" FORCE)");
         cmake.AppendLine($"set(GODOTCPP_TARGET {plan.TargetRules.GodotCppTarget} CACHE STRING \"\" FORCE)");
         if (plan.Products.Count != 0)
@@ -35,6 +34,17 @@ internal static class CMakeProjectGenerator
                 cmake.AppendLine("endif()");
             }
             cmake.AppendLine("add_subdirectory(\"${AZGODOTBUILDTOOL_GODOT_CPP}\" godot-cpp)");
+            toolChain.WriteSdkSettings(cmake, plan.TargetRules);
+            cmake.AppendLine("""
+                get_target_property(_az_sdk_platform godot-cpp GODOTCPP_PLATFORM)
+                if(_az_sdk_platform)
+                    file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/az-platform-$<CONFIG>.txt" CONTENT "${_az_sdk_platform}")
+                endif()
+                get_target_property(_az_sdk_arch godot-cpp GODOTCPP_ARCH)
+                if(_az_sdk_arch AND NOT _az_sdk_arch STREQUAL AZ_TARGET_ARCH)
+                    message(FATAL_ERROR "godot-cpp architecture ${_az_sdk_arch} conflicts with ${AZ_TARGET_ARCH}")
+                endif()
+                """);
         }
 
         // SOURCE properties in a single CMake directory would leak between consuming
@@ -95,8 +105,8 @@ internal static class CMakeProjectGenerator
                 cmake.AppendLine($"    {CMakeToolChain.Quote(system)}");
             }
             cmake.AppendLine(")");
-            var binary = BuildPaths.StagedBinary(project, product, target);
-            var stage = ProjectPath(Path.GetDirectoryName(binary)!);
+            string binary = product.Owner.BinaryName(target);
+            var output = $"\"${{CMAKE_CURRENT_BINARY_DIR}}/out/{id}\"";
             var suffix = target.Configuration.ToUpperInvariant();
             cmake.AppendLine($"set_target_properties({id} PROPERTIES");
             cmake.AppendLine("    PREFIX \"\"");
@@ -105,10 +115,10 @@ internal static class CMakeProjectGenerator
                 cmake.AppendLine($"    BUILD_WITH_INSTALL_RPATH TRUE INSTALL_RPATH {CMakeToolChain.Quote(string.Join(';', link.RuntimeSearchPaths))}");
             }
             cmake.AppendLine($"    OUTPUT_NAME {CMakeToolChain.Quote(Path.GetFileNameWithoutExtension(binary))}");
-            cmake.AppendLine($"    LIBRARY_OUTPUT_DIRECTORY_{suffix} {stage}");
-            cmake.AppendLine($"    RUNTIME_OUTPUT_DIRECTORY_{suffix} {stage}");
-            cmake.AppendLine($"    ARCHIVE_OUTPUT_DIRECTORY_{suffix} {stage}");
-            cmake.AppendLine($"    PDB_OUTPUT_DIRECTORY_{suffix} {stage})");
+            cmake.AppendLine($"    LIBRARY_OUTPUT_DIRECTORY_{suffix} {output}");
+            cmake.AppendLine($"    RUNTIME_OUTPUT_DIRECTORY_{suffix} {output}");
+            cmake.AppendLine($"    ARCHIVE_OUTPUT_DIRECTORY_{suffix} {output}");
+            cmake.AppendLine($"    PDB_OUTPUT_DIRECTORY_{suffix} {output})");
         }
         var fileName = Path.Combine(source, "CMakeLists.txt");
         FileUtilities.WriteIfChanged(fileName, cmake.ToString());
@@ -132,7 +142,7 @@ internal static class CMakeProjectGenerator
         {
             if (environment.CppStandard == CppStandardVersion.Latest)
             {
-                toolChain.WriteLatestStandard(cmake, name);
+                cmake.AppendLine($"set_target_properties({name} PROPERTIES CXX_STANDARD ${{_az_latest}} CXX_STANDARD_REQUIRED ON)");
             }
             else
             {

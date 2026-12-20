@@ -1,19 +1,20 @@
 namespace AZGodotBuildTool;
 
-internal sealed record LinuxToolChainEnvironment(
-    string CompilerId, string CompilerPath, string CompilerVersion, string Generator,
-    string? LinkerPath, string? Sysroot, IReadOnlyDictionary<CppStandardVersion, string> Standards)
-    : ToolChainEnvironment(CompilerId, CompilerPath, CompilerVersion, Generator)
+internal sealed record LinuxToolChainEnvironment(ToolChainEnvironment.Settings Tools, string? CompileSysroot, string? LinkSysroot)
+    : ToolChainEnvironment(Tools)
 {
-    public override string StandardOption(CppStandardVersion standard) => Standards[standard];
+    public override CompileUnit CompleteArguments(CompileUnit unit, IReadOnlyList<string> arguments) =>
+        PosixCompileOptions.CompleteArguments(unit, arguments);
+
     protected override CompileUnit CompleteCore(CompileUnit unit) => PosixCompileOptions.Complete(unit);
 
     protected override IReadOnlyList<string> CreateArguments(CompileUnit unit)
     {
         var extra = new List<string>();
-        if (!string.IsNullOrEmpty(Sysroot) && !PosixCompileOptions.HasSysroot(unit.CompileOptions))
+        string? sysroot = unit.Sysroot ?? CompileSysroot;
+        if (!string.IsNullOrEmpty(sysroot) && !PosixCompileOptions.HasSysroot(unit.CompileOptions))
         {
-            extra.Add("--sysroot=" + Sysroot);
+            extra.Add("--sysroot=" + sysroot);
         }
         return PosixCompileOptions.CreateArguments(unit, extra);
     }

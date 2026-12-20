@@ -4,13 +4,13 @@ internal sealed class VisualStudioCodeProjectGenerator : ProjectGenerator
 {
     public override ProjectFileFormat Format => new("VisualStudioCode");
     public override IReadOnlyList<string> Aliases => ["vscode"];
-    public override IReadOnlyList<string> Configurations { get; } = ["Debug", "Release"];
-    public override bool SupportsTarget(BuildTarget target) => target.IsNative;
+    public override IReadOnlyList<string> Configurations => BuildTarget.Configurations;
+    public override bool SupportsTarget(BuildTarget target) => !target.ExportOnly;
 
     public override void Generate(GodotProject project, BuildTarget target,
         IReadOnlyList<NativeLibrary> libraries, IReadOnlyDictionary<string, IdeBuildSettings> settings)
     {
-        var tool = BuildToolCommand.Resolve(project);
+        var tool = BuildToolCommand.Resolve(project, target);
         var databases = new Dictionary<string, string>();
         string? activeDatabase = null;
         if (libraries.Count > 0)
@@ -32,7 +32,7 @@ internal sealed class VisualStudioCodeProjectGenerator : ProjectGenerator
             }
         }
 
-        var tasks = VisualStudioCodeTasks.Create(tool, Configurations, target.Configuration);
+        var tasks = VisualStudioCodeTasks.Create(tool, Configurations);
         string workspace = VisualStudioCodeWorkspace.Write(project, tasks, databases, activeDatabase);
         Console.WriteLine($"VS Code workspace: {workspace}");
     }

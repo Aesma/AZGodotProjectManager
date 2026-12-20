@@ -1,25 +1,28 @@
 namespace AZGodotBuildTool;
 
-internal sealed record MacToolChainEnvironment(
-    string CompilerId, string CompilerPath, string CompilerVersion, string Generator,
-    string? LinkerPath, string? SdkPath, string? DeploymentTarget,
-    IReadOnlyDictionary<CppStandardVersion, string> Standards)
-    : ToolChainEnvironment(CompilerId, CompilerPath, CompilerVersion, Generator)
+internal sealed record MacToolChainEnvironment(ToolChainEnvironment.Settings Tools, string? SdkPath,
+    string? DeploymentTarget, IReadOnlyList<string> Architectures) : ToolChainEnvironment(Tools)
 {
-    public override string StandardOption(CppStandardVersion standard) => Standards[standard];
+    public override CompileUnit CompleteArguments(CompileUnit unit, IReadOnlyList<string> arguments) =>
+        PosixCompileOptions.CompleteArguments(unit, arguments);
+
     protected override CompileUnit CompleteCore(CompileUnit unit) => PosixCompileOptions.Complete(unit);
 
     protected override IReadOnlyList<string> CreateArguments(CompileUnit unit)
     {
         var extra = new List<string>();
         var options = unit.CompileOptions;
-        if (!string.IsNullOrEmpty(SdkPath) && !PosixCompileOptions.HasSysroot(options))
+        string? sdk = unit.Sysroot ?? SdkPath;
+        if (!string.IsNullOrEmpty(sdk) && !PosixCompileOptions.HasSysroot(options))
         {
-            extra.AddRange(["-isysroot", SdkPath]);
+            extra.AddRange(["-isysroot", sdk]);
         }
         if (!options.Contains("-arch"))
         {
-            extra.AddRange(["-arch", unit.Target.Architecture.Name]);
+            foreach (string architecture in Architectures)
+            {
+                extra.AddRange(["-arch", architecture]);
+            }
         }
         if (!string.IsNullOrEmpty(DeploymentTarget) &&
             !options.Any(arg => arg.StartsWith("-mmacosx-version-min=", StringComparison.Ordinal)))

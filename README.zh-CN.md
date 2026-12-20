@@ -17,11 +17,11 @@ AZGodotProjectManager 是一个 Godot 桌面项目管理器，用于创建、导
 
 C++ 构建需要 .NET 10 SDK、CMake 3.21 或更高版本、Python 3，以及目标平台的原生工具链。
 
-| 目标平台 | 原生工具 | NativeDemo 验证情况 |
+| 目标平台 | 工具链示例 | NativeDemo 验证情况 |
 | --- | --- | --- |
-| Windows x64 | MSVC C++ 构建工具、Windows SDK、Visual Studio CMake 生成器 | 已验证 Debug 和 Release 构建，以及导出的 Release 游戏 |
-| Linux x64 / arm64 | Ninja 和 GCC 或 Clang | 已在 x64 Debug 下用 Godot 运行游戏和 addon |
-| macOS arm64 / x64 | Ninja、Apple Clang、macOS SDK | 已为两种架构生成 CMake 工程，本机构建和运行待验证 |
+| Windows x64 | MSVC、Windows SDK、Visual Studio 生成器或 Ninja | VS 生成器 Debug 和 Ninja Release 构建通过 |
+| Linux x64 / arm64 | GCC 或 Clang，Makefiles 或 Ninja | 此版尚未在 Linux 上验证原生构建 |
+| macOS arm64 / x64 | Apple Clang、macOS SDK，Makefiles 或 Ninja | 已验证跨平台工程导出，本机构建和运行待验证 |
 
 1. 从源码运行管理器时，先在仓库根目录执行下面的命令，编译一次 C# 构建工具。Windows 打包版已在 `BuildTool/` 中包含该工具。
 
@@ -45,7 +45,7 @@ C++ 构建需要 .NET 10 SDK、CMake 3.21 或更高版本、Python 3，以及目
 
 **准备依赖**。先用上面的 `dotnet build` 命令编译构建工具。示例默认在 `examples/NativeDemo/.build/godot-cpp/` 查找 godot-cpp。要复用已有源码，可在示例的 `project.godot` 中将 `[AZGodotBuildTool]` 下的 `godot_cpp_path` 改为对应目录。
 
-SQLite 是示例中 `GameData` 模块的依赖。Windows 下需自行准备配套的 SQLite 头文件、x64 导入库和 DLL，放到 `examples/NativeDemo/` 下的以下位置。若 DLL 包提供的是导出定义文件，可在 MSVC 开发者终端执行 `lib /machine:x64 /name:sqlite3.dll /def:sqlite3.def /out:sqlite3.lib` 生成导入库。
+SQLite 是示例中 `GameData` 模块的依赖。Windows 下需自行准备与目标架构和工具链匹配的头文件、导入库和 DLL。以下是 `examples/NativeDemo/` 下的 x64 示例。若 DLL 包提供的是导出定义文件，可在 MSVC 开发者终端执行 `lib /machine:x64 /name:sqlite3.dll /def:sqlite3.def /out:sqlite3.lib` 生成导入库。
 
 ```text
 ThirdParty/SQLite/include/sqlite3.h
@@ -53,7 +53,7 @@ ThirdParty/SQLite/lib/Win64/sqlite3.lib
 ThirdParty/SQLite/bin/Win64/sqlite3.dll
 ```
 
-Linux 下需要安装 SQLite 开发头文件和库。macOS 下使用系统 SDK 提供的 SQLite。
+Windows 的其他目标应将上述两个 `Win64` 分别换成对应的目录名。ARM64 使用 `WinArm64`，x86 使用 `Win32`，ARM32 使用 `WinArm32`。Linux 下需要安装 SQLite 开发头文件和库。macOS 下使用系统 SDK 提供的 SQLite。
 
 **编译游戏和 addon**。从仓库根目录执行下面的命令。
 
@@ -74,11 +74,36 @@ dotnet ../../AZGodotBuildTool/bin/Debug/net10.0/AZGodotBuildTool.dll generate --
 
 打开 `NativeDemo.AZGodotBuildTool.sln`。在 IDE 中执行 Build、Clean 或 Rebuild 时，解决方案会按当前配置调用同一个项目级构建工具。每次构建都会发现新增的源码文件。要让它们显示在 IDE 文件树中，再执行一次 `generate`。
 
-使用 `generate --ide cmake` 可以生成 CMake 工程，也可为其他平台生成工程文件。例如，在 Windows 上执行 `generate --ide cmake --platform macos --arch arm64` 可生成 macOS arm64 的工程。实际编译需要在与目标系统和架构匹配的主机上进行。Linux 和 macOS 本机生成工程时，还会生成 `compile_commands.json`。
+#### 选择构建工具链
+
+默认构建当前系统的 Debug 配置。省略工具链参数时，CMake 根据环境及本机配置选择生成器、编译器、目标架构和 SDK。项目默认请求 C++23，`Latest` 使用 CMake 和编译器共同支持的最高标准。Windows 运行库默认沿用 CMake 与 godot-cpp 的设置。
+
+| 选项 | 等价写法 | 用途 |
+| --- | --- | --- |
+| `--compiler` | `-Compiler=` | C++ 编译器名称或可执行文件路径 |
+| `--generator` | `-Generator=` | CMake 生成器名称 |
+| `--toolset` | `-Toolset=` | 生成器的工具集选项，要求生成器支持 `-T` |
+| `--toolchain-file` | `-ToolchainFile=` | CMake 工具链文件 |
+
+编译器和工具链文件的相对路径基于 Godot 项目根目录。以下示例省略 `dotnet …/AZGodotBuildTool.dll` 前缀。
+
+```text
+generate -VisualStudio -VSCode -Generator=Ninja -Compiler=MSVC
+build --compiler clang-cl
+build --generator Ninja --compiler clang++
+build -Platform=Linux -Arch=arm64 -ToolchainFile=LinuxArm64.cmake
+generate --ide cmake --platform macos --arch arm64
+```
+
+`--ide` 选择输出的开发工程，`--generator` 选择 CMake 构建后端。VS 与 VS Code 任务会回传显式选择的参数。使用 Ninja 和 MSVC 时，请在已加载对应开发工具环境的终端启动 IDE 或命令行。VS 生成器使用 `clang-cl` 时需要安装 ClangCL 工具集。不同组合还需配套的编译器、SDK 和第三方库。
+
+使用 `generate --ide cmake` 可以导出其他平台或架构的工程。仅指定外来目标时跳过本地配置。指定交叉工具链后可以在当前主机尝试配置和构建，实际目标必须与请求一致。Ninja 和 Makefiles 后端也会输出原生 `compile_commands.json`。
+
+工具按工具链隔离构建目录。显式选择工具链时，`clean` 和 `rebuild` 只清理对应构建树。`clean` 仅在该工具链拥有当前部署时移除共享产物。
 
 #### Visual Studio Code
 
-在与目标系统和架构匹配的 Windows、Linux 或 macOS 主机上，从 `examples/NativeDemo/` 运行以下命令。构建仍需上文列出的原生工具。要使用 IntelliSense，请安装微软 C/C++ 扩展（`ms-vscode.cpptools`）。
+在已经配置构建环境的 Windows、Linux 或 macOS 主机上，从 `examples/NativeDemo/` 运行以下命令。构建仍需上文列出的原生工具。要使用 IntelliSense，请安装微软 C/C++ 扩展（`ms-vscode.cpptools`）。
 
 ```shell
 dotnet ../../AZGodotBuildTool/bin/Debug/net10.0/AZGodotBuildTool.dll generate --ide vscode

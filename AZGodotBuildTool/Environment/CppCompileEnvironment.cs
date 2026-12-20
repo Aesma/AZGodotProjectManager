@@ -4,7 +4,6 @@ internal sealed class CppCompileEnvironment
 {
     public CppStandardVersion CppStandard { get; set; } = CppStandardVersion.Default;
     public string? ExportDefinition { get; set; }
-    public bool UseStaticCrt { get; set; }
     public List<string> IncludeDirectories { get; } = [];
     public List<string> Definitions { get; } = [];
 
@@ -14,7 +13,6 @@ internal sealed class CppCompileEnvironment
     {
         CppStandard = other.CppStandard;
         ExportDefinition = other.ExportDefinition;
-        UseStaticCrt = other.UseStaticCrt;
         IncludeDirectories.AddRange(other.IncludeDirectories);
         Definitions.AddRange(other.Definitions);
     }

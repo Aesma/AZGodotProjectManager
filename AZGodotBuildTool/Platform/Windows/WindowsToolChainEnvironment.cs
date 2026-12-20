@@ -1,69 +1,156 @@
-using System.Text.RegularExpressions;
-using System.Xml;
-using System.Xml.Linq;
-
 namespace AZGodotBuildTool;
 
 internal sealed record WindowsToolChainEnvironment(
-    string CompilerId, string CompilerPath, string CompilerVersion, string Generator,
-    string PlatformToolset, string SdkVersion, string LinkerPath,
-    IReadOnlyDictionary<CppStandardVersion, string> Standards)
-    : ToolChainEnvironment(CompilerId, CompilerPath, CompilerVersion, Generator)
+    ToolChainEnvironment.Settings Tools, string? VisualStudioVersion, string? PlatformToolset,
+    string? ToolsetVersion, string? SdkVersion, string? RuntimeLibrary)
+    : ToolChainEnvironment(Tools)
 {
-    private sealed record Defaults(string[] Definitions, string Runtime, string? Standard, string Options);
-    private readonly Dictionary<(string Project, string Configuration), Defaults> defaults = [];
+    private readonly MSBuildProjectReader projects = new();
+    private bool UsesClSyntax => CompilerFrontend == "MSVC";
 
-    public override string StandardOption(CppStandardVersion standard) => Standards[standard];
+    public override string StandardOption(CppStandardVersion standard)
+    {
+        string option = base.StandardOption(standard);
+        return UsesClSyntax && option.StartsWith("-std:", StringComparison.Ordinal) ? "/" + option[1..] : option;
+    }
+
+    public override CompileUnit CompleteArguments(CompileUnit unit, IReadOnlyList<string> arguments) =>
+        UsesClSyntax ? ReadClOptions(unit, arguments, null, native: true) : PosixCompileOptions.CompleteArguments(unit, arguments);
 
     protected override CompileUnit CompleteCore(CompileUnit unit)
     {
-        string project = Path.Combine(unit.BackendProjectDirectory, unit.BackendTarget + ".vcxproj");
-        var key = (project, unit.Target.Configuration);
-        if (!defaults.TryGetValue(key, out var settings))
+        // Native quoting follows the host shell, even for a Windows cross target.
+        var parse = BuildHostPlatform.Current.ParseArguments;
+        var flags = unit.CommandFragments.SelectMany(parse).ToList();
+        if (!UsesClSyntax)
         {
-            settings = ReadDefaults(project, unit.Target.Configuration);
-            defaults.Add(key, settings);
+            return unit with { CompileOptions = flags.AsReadOnly() };
         }
 
-        string expected = StandardOption(unit.CppStandard);
-        var options = new List<string>();
-        // File API fragments use native quoting, including paths and /D values with spaces.
-        foreach (string fragment in unit.CommandFragments.Append(settings.Options))
+        MSBuildProjectReader.Settings? settings = null;
+        if (Generator.StartsWith("Visual Studio ", StringComparison.Ordinal))
         {
-            foreach (Match token in Regex.Matches(fragment, """(?:[^\s"]+|"(?:\\.|[^"\\])*")+"""))
+            settings = projects.Read(unit, GeneratorPlatform);
+            foreach (string option in parse(settings.Options))
             {
-                string value = token.Value.Trim('"');
-                if (!value.StartsWith('/') && !value.StartsWith('-'))
+                if (!flags.Contains(option, StringComparer.Ordinal))
                 {
-                    continue;
-                }
-                string flag = value[1..];
-                if (flag.StartsWith("std:c++", StringComparison.Ordinal) && "/" + flag != expected)
-                {
-                    throw new InvalidOperationException($"Unexpected '/{flag}' for '{unit.SourceFile}', expected {expected}.");
-                }
-                if (flag is "utf-8" or "permissive-" || flag.StartsWith("Zc:", StringComparison.Ordinal) ||
-                    flag.StartsWith("EH", StringComparison.Ordinal) || flag.StartsWith("arch:", StringComparison.Ordinal))
-                {
-                    options.Add("/" + flag);
+                    flags.Add(option);
                 }
             }
         }
-        if (settings.Standard != null && settings.Standard != expected)
+        return ReadClOptions(unit, flags, settings, native: false);
+    }
+
+    private CompileUnit ReadClOptions(CompileUnit unit, IReadOnlyList<string> input,
+        MSBuildProjectReader.Settings? settings, bool native)
+    {
+        var arguments = new List<string>();
+        var options = new List<string>();
+        var definitions = new List<string>(settings?.Definitions ?? []);
+        definitions.AddRange(unit.Definitions);
+        if (native)
         {
-            throw new InvalidOperationException($"CMake and MSBuild disagree on the C++ mode for '{unit.SourceFile}'.");
+            arguments.Add(input[0]);
         }
-        options.Add(settings.Runtime);
-        options.Add(expected);
+
+        string? runtime = null;
+        string? standard = null;
+        for (int i = native ? 1 : 0; i < input.Count; i++)
+        {
+            string arg = input[i];
+            string flag = arg.StartsWith('-') || arg.StartsWith('/') ? arg[1..] : "";
+            string Next() => ++i < input.Count ? input[i]
+                : throw new InvalidOperationException($"Missing value for '{arg}' in '{unit.SourceFile}'.");
+
+            // Drop output and dependency bookkeeping. Keep all other switches, including
+            // target and compiler-specific flags that the IDE layer does not know about.
+            if (flag is "Fo" or "Fd" or "sourceDependencies" or "scanDependencies")
+            {
+                Next();
+                continue;
+            }
+            if (flag.StartsWith("Fo", StringComparison.Ordinal) || flag.StartsWith("Fd", StringComparison.Ordinal) ||
+                flag is "showIncludes" or "FS")
+            {
+                continue;
+            }
+            if (native)
+            {
+                arguments.Add(arg);
+                if (flag == "c" || BuildHostPlatform.Current.PathComparer.Equals(arg, unit.SourceFile))
+                {
+                    continue;
+                }
+            }
+
+            if (flag.StartsWith('D'))
+            {
+                string definition = flag.Length == 1 ? Next() : flag[1..];
+                if (native && flag.Length == 1)
+                {
+                    arguments.Add(definition);
+                }
+                definitions.Add(definition);
+            }
+            else if (native && (flag.StartsWith('I') || flag.StartsWith("external:I", StringComparison.Ordinal)))
+            {
+                // The native command keeps the search order. IDE paths come from the codemodel.
+                if (flag is "I" or "external:I")
+                {
+                    arguments.Add(Next());
+                }
+            }
+            else if (flag.StartsWith("std:", StringComparison.Ordinal))
+            {
+                standard = "/" + flag;
+            }
+            else if (flag is "MT" or "MD" or "MTd" or "MDd")
+            {
+                runtime = "/" + flag;
+            }
+            else
+            {
+                options.Add(arg);
+            }
+        }
+
+        string? configuredRuntime = (settings?.Runtime ?? RuntimeLibrary) switch
+        {
+            "MultiThreaded" => "/MT",
+            "MultiThreadedDebug" => "/MTd",
+            "MultiThreadedDLL" => "/MD",
+            "MultiThreadedDebugDLL" => "/MDd",
+            _ => null
+        };
+        if ((runtime != null && configuredRuntime != null && runtime != configuredRuntime) ||
+            (standard != null && settings?.Standard != null && standard != settings.Standard))
+        {
+            throw new InvalidOperationException($"CMake and backend disagree on the runtime or C++ mode for '{unit.SourceFile}'.");
+        }
+        if ((runtime ?? configuredRuntime) is string runtimeOption)
+        {
+            options.Add(runtimeOption);
+        }
+        if ((standard ?? settings?.Standard) is string standardOption)
+        {
+            options.Add(standardOption);
+        }
         return unit with
         {
-            Definitions = settings.Definitions.Concat(unit.Definitions).Distinct(StringComparer.Ordinal).ToArray(),
-            CompileOptions = options.Distinct(StringComparer.Ordinal).ToArray()
+            Arguments = arguments.AsReadOnly(),
+            Definitions = definitions.Distinct(StringComparer.Ordinal).ToArray(),
+            CompileOptions = options.AsReadOnly()
         };
     }
 
     protected override IReadOnlyList<string> CreateArguments(CompileUnit unit)
     {
+        if (!UsesClSyntax)
+        {
+            return PosixCompileOptions.CreateArguments(unit, []);
+        }
+
         var args = new List<string> { CompilerPath };
         args.AddRange(unit.CompileOptions);
         args.AddRange(unit.Definitions.Select(definition => "/D" + definition));
@@ -72,55 +159,5 @@ internal sealed record WindowsToolChainEnvironment(
         args.Add("/c");
         args.Add(unit.SourceFile);
         return args.AsReadOnly();
-    }
-
-    // MSBuild injects flags not present in File API defines. Read only the configured
-    // native target, never ResourceCompile or the developer's NMake project.
-    private static Defaults ReadDefaults(string path, string configuration)
-    {
-        XElement project;
-        try
-        {
-            project = XElement.Load(path);
-        }
-        catch (XmlException e)
-        {
-            throw new InvalidOperationException($"Invalid CMake target project '{path}': {e.Message}", e);
-        }
-
-        XNamespace ns = project.Name.Namespace;
-        string condition = $"'$(Configuration)|$(Platform)'=='{configuration}|x64'";
-        XElement Group(string kind, string? label = null) => project.Elements(ns + kind)
-            .FirstOrDefault(group => (string?)group.Attribute("Condition") == condition &&
-                (label == null || (string?)group.Attribute("Label") == label))
-            ?? throw new InvalidOperationException($"Missing {kind} in '{path}' for {configuration}.");
-        var config = Group("PropertyGroup", "Configuration");
-        var compile = Group("ItemDefinitionGroup").Element(ns + "ClCompile")
-            ?? throw new InvalidOperationException($"Missing ClCompile in '{path}' for {configuration}.");
-
-        var defines = new List<string>();
-        if ((string?)config.Element(ns + "ConfigurationType") == "DynamicLibrary")
-        {
-            defines.Add("_WINDLL");
-        }
-        switch ((string?)config.Element(ns + "CharacterSet"))
-        {
-            case "MultiByte": defines.Add("_MBCS"); break;
-            case "Unicode": defines.AddRange(["UNICODE", "_UNICODE"]); break;
-        }
-        string definitions = (string?)compile.Element(ns + "PreprocessorDefinitions") ?? "";
-        defines.AddRange(definitions.Split(';', StringSplitOptions.RemoveEmptyEntries)
-            .Where(definition => definition != "%(PreprocessorDefinitions)").Select(Uri.UnescapeDataString));
-        string runtime = (string?)compile.Element(ns + "RuntimeLibrary") switch
-        {
-            "MultiThreaded" => "/MT",
-            "MultiThreadedDebug" => "/MTd",
-            "MultiThreadedDLL" => "/MD",
-            "MultiThreadedDebugDLL" => "/MDd",
-            _ => throw new InvalidOperationException($"Missing or invalid RuntimeLibrary in '{path}' for {configuration}.")
-        };
-        string? mode = (string?)compile.Element(ns + "LanguageStandard");
-        return new Defaults([.. defines], runtime, mode?.Replace("stdcpp", "/std:c++", StringComparison.Ordinal),
-            (string?)compile.Element(ns + "AdditionalOptions") ?? "");
     }
 }

@@ -9,6 +9,7 @@ internal abstract class BuildHostPlatform(DesktopPlatform platform)
     public DesktopPlatform Platform { get; } = platform;
     internal abstract bool IsCurrent { get; }
     public abstract ProjectFileFormat DefaultProjectFileFormat { get; }
+    public virtual IReadOnlyList<string> ParseArguments(string command) => PosixCompileOptions.Parse(command);
     public virtual string ExecutableSuffix => "";
     public virtual StringComparer PathComparer => StringComparer.Ordinal;
 

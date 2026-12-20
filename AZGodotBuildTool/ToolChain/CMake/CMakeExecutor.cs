@@ -11,7 +11,20 @@ internal static class CMakeExecutor
 
     private static string FindExecutable()
     {
-        string name = "cmake" + BuildHostPlatform.Current.ExecutableSuffix;
+        return FindOnPath("cmake") ?? throw new InvalidOperationException("Cannot find CMake on PATH.");
+    }
+
+    public static string? FindOnPath(string name)
+    {
+        if (Path.IsPathFullyQualified(name))
+        {
+            return name;
+        }
+        string suffix = BuildHostPlatform.Current.ExecutableSuffix;
+        if (!name.EndsWith(suffix, StringComparison.OrdinalIgnoreCase))
+        {
+            name += suffix;
+        }
         var search = Environment.GetEnvironmentVariable("PATH") ?? string.Empty;
         foreach (var directory in search.Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries))
         {
@@ -21,14 +34,19 @@ internal static class CMakeExecutor
                 return Path.GetFullPath(file);
             }
         }
-        throw new InvalidOperationException("Cannot find CMake on PATH.");
+        return null;
     }
 
-    public static void Run(string directory, params string[] args)
+    public static void Run(string directory, params string[] args) => Execute(directory, false, args);
+
+    public static string Query(params string[] args) => Execute(Environment.CurrentDirectory, true, args);
+
+    private static string Execute(string directory, bool capture, string[] args)
     {
         var info = new ProcessStartInfo(Executable)
         {
             WorkingDirectory = directory,
+            RedirectStandardOutput = capture,
             UseShellExecute = false
         };
         foreach (var arg in args)
@@ -37,10 +55,12 @@ internal static class CMakeExecutor
         }
         info.Environment["PYTHONDONTWRITEBYTECODE"] = "1";
         using var process = Process.Start(info) ?? throw new InvalidOperationException("Could not start CMake.");
+        string output = capture ? process.StandardOutput.ReadToEnd() : "";
         process.WaitForExit();
         if (process.ExitCode != 0)
         {
             throw new InvalidOperationException($"cmake {args[0]} failed with exit code {process.ExitCode}.");
         }
+        return output;
     }
 }

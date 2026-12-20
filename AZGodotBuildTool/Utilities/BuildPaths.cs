@@ -5,8 +5,8 @@ internal static class BuildPaths
     public static string ConfigPath(string parent, BuildTarget target) =>
         BuildPlatform.Get(target.Platform).Paths.ConfigPath(parent, target);
 
-    public static string CMakeDirectory(GodotProject project, BuildTarget target) =>
-        ConfigPath(Path.Combine(project.BuildDirectory, "cmake", project.ApiVersion), target);
+    public static string CMakeDirectory(GodotProject project, BuildTarget target, string identity) =>
+        Path.Combine(ConfigPath(Path.Combine(project.BuildDirectory, "cmake", project.ApiVersion), target), identity);
 
     public static string NativeDirectory(GodotProject project, BuildTarget target) =>
         ConfigPath(Path.Combine(project.BuildDirectory, "native", project.ApiVersion), target);
@@ -19,6 +19,9 @@ internal static class BuildPaths
 
     public static string IdeDirectory(GodotProject project) =>
         Path.Combine(project.BuildDirectory, "ide");
+
+    public static string DeploymentOwner(GodotProject project, BuildTarget target) =>
+        Path.Combine(ConfigPath(Path.Combine(project.BuildDirectory, "deployed"), target), "toolchain");
 
     public static string StageRoot(GodotProject project) =>
         Path.Combine(project.BuildDirectory, "stage");

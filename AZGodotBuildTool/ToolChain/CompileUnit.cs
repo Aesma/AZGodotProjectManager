@@ -16,6 +16,7 @@ internal sealed record CompileUnit(
 {
     public required string BackendTarget { get; init; }
     public required string BackendProjectDirectory { get; init; }
+    public string? Sysroot { get; init; }
     public string? LanguageStandard { get; init; }
     public IReadOnlyList<string> CommandFragments { get; init; } = [];
 

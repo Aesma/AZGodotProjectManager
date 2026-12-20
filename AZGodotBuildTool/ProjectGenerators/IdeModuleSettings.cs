@@ -34,12 +34,10 @@ internal sealed record IdeModuleSettings(
         // Header-only modules have no compiler invocation. Overlay their rule data
         // on the product settings and use the toolchain's actual language switch.
         var rules = plan.GetCompileEnvironment(project.Product, module);
-        var current = project.Environment.StandardOption(project.CppStandard);
-        var requested = project.Environment.StandardOption(rules.CppStandard);
         return new IdeModuleSettings(byFile,
             [.. rules.IncludeDirectories, .. project.IncludeDirectories],
             project.SystemIncludeDirectories,
             [.. project.Definitions, .. rules.Definitions],
-            [.. project.CompileOptions.Where(option => option != current), requested]);
+            project.Environment.HeaderOptions(project, rules.CppStandard));
     }
 }

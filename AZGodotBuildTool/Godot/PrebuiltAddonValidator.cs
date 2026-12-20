@@ -5,7 +5,8 @@ namespace AZGodotBuildTool;
 
 internal static class PrebuiltAddonValidator
 {
-    public static int Validate(GodotProject project, List<NativeLibrary> libraries, BuildTarget target)
+    public static int Validate(GodotProject project, List<NativeLibrary> libraries, BuildTarget target,
+        GodotCppSDK.BuildSettings? sdk = null)
     {
         var addons = new DirectoryInfo(Path.Combine(project.Root, "addons"));
         if (!addons.Exists)
@@ -15,7 +16,7 @@ internal static class PrebuiltAddonValidator
 
         var sourceManifests = libraries.Select(l => l.Manifest).ToHashSet(BuildHostPlatform.Current.PathComparer);
         var godot = BuildPlatform.Get(target.Platform).Godot;
-        var features = godot.GetFeatures(target);
+        var features = godot.GetFeatures(target, sdk ?? new GodotCppSDK.BuildSettings());
 
         int count = 0;
         foreach (var manifest in FindManifests(addons))

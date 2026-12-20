@@ -1,7 +1,7 @@
 namespace AZGodotBuildTool;
 
 // Absolute target SDK paths must not be resolved relative to the host project.
-internal sealed class PlatformPath(Func<string, bool> isTargetAbsolute, string? binaryDirectory = null)
+internal sealed class PlatformPath(Func<string, bool> isTargetAbsolute, Func<BuildTarget, string>? binaryDirectory = null)
 {
     public bool IsForeignAbsolute(string path) => isTargetAbsolute(path) && !Path.IsPathFullyQualified(path);
 
@@ -11,5 +11,5 @@ internal sealed class PlatformPath(Func<string, bool> isTargetAbsolute, string? 
     public string ConfigPath(string parent, BuildTarget target) =>
         Path.Combine(parent, target.Key, target.Configuration);
 
-    public string BinaryFolder(BuildTarget target) => "Binaries/" + (binaryDirectory ?? target.Key);
+    public string BinaryFolder(BuildTarget target) => "Binaries/" + (binaryDirectory?.Invoke(target) ?? target.Key);
 }

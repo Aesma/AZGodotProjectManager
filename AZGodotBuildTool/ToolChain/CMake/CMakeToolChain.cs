@@ -8,52 +8,154 @@ internal abstract class CMakeToolChain(BuildTarget target) : BuildToolChain(targ
     public const string FormatName = "CMake";
     public override string BackendName => FormatName;
     public override IReadOnlyList<string> BackendAliases => ["CMakefile"];
+    public abstract string SystemName { get; }
 
-    public abstract IReadOnlyList<string> ConfigureArguments(TargetRules rules);
-    public abstract void WritePlatformSettings(StringBuilder cmake, TargetRules rules);
-    public abstract void WriteToolChainSettings(StringBuilder cmake, NativeBuildPlan plan);
-    public abstract void WriteLatestStandard(StringBuilder cmake, string name);
+    public virtual void WritePlatformSettings(StringBuilder cmake, TargetRules rules) { }
+    public virtual void WriteToolChainSettings(StringBuilder cmake, TargetRules rules) { }
+    public virtual void WriteSdkSettings(StringBuilder cmake, TargetRules rules) { }
     public abstract ToolChainEnvironment ResolveEnvironment(CMakeFileApi.Reply reply, NativeBuildPlan plan);
 
-    public override Preparation Prepare(GodotProject project, NativeBuildPlan plan, GodotCppSDK sdk, bool generateBindings)
+    public override BuildTarget ResolveTarget(GodotProject project, bool backendOnly, bool probe)
+    {
+        if (backendOnly && !Target.IsNative && !Target.Request.HasSelection &&
+            string.IsNullOrEmpty(Environment.GetEnvironmentVariable("CMAKE_TOOLCHAIN_FILE")))
+        {
+            return Target with { ExportOnly = true };
+        }
+        if (!probe || Target.Request.ExplicitArchitecture)
+        {
+            return Target;
+        }
+        var platform = BuildPlatform.Get(Target.Platform);
+        var reply = CMakeToolChainProbe.Detect(project, this, ConfigureArguments(platform.CreateTargetRules(Target)));
+        var resolved = Target with { Architecture = reply.TargetArchitecture };
+        platform.ValidateTarget(resolved);
+        return resolved;
+    }
+
+    private IReadOnlyList<string> ConfigureArguments(TargetRules rules)
+    {
+        var request = rules.Request;
+        var generator = CMakeCapabilities.Resolve(request);
+        var arguments = new List<string>();
+        if (request.Generator != null)
+        {
+            arguments.AddRange(["-G", request.Generator]);
+        }
+        if (request.Toolset != null)
+        {
+            arguments.AddRange(["-T", request.Toolset]);
+        }
+        if (request.ToolchainFile != null)
+        {
+            arguments.AddRange(["--toolchain", request.ToolchainFile]);
+        }
+        arguments.AddRange(PlatformArguments(rules, generator));
+        return arguments;
+    }
+
+    public virtual IEnumerable<string> PlatformArguments(TargetRules rules, CMakeCapabilities.Generator? generator)
+    {
+        if (rules.Request.Compiler is string compiler)
+        {
+            yield return CompilerArgument(compiler);
+        }
+    }
+
+    protected virtual string CompilerDriver(string requested) => requested;
+
+    protected string CompilerArgument(string compiler) => $"-DCMAKE_CXX_COMPILER={CompilerDriver(compiler)}";
+
+    protected virtual void ValidateCompiler(string requested, CMakeFileApi.Reply reply)
+    {
+        var comparer = BuildHostPlatform.Current.PathComparer;
+        string driver = CompilerDriver(requested);
+        string executable = Path.GetFileName(reply.CompilerPath);
+        bool matches = Path.IsPathFullyQualified(requested)
+            ? !string.IsNullOrEmpty(reply.CompilerPath) && comparer.Equals(Path.GetFullPath(requested), Path.GetFullPath(reply.CompilerPath))
+            : comparer.Equals(executable, driver) || comparer.Equals(executable, driver + BuildHostPlatform.Current.ExecutableSuffix);
+        if (!matches)
+        {
+            throw new InvalidOperationException($"Requested compiler '{requested}', CMake selected '{reply.CompilerPath}' ({reply.CompilerId}). Check --generator and --toolset.");
+        }
+    }
+
+    public override Preparation Prepare(GodotProject project, NativeBuildPlan plan, GodotCppSDK sdk, bool generateBindings,
+        bool requireModel = false)
     {
         if (Target != plan.Target)
         {
             throw new InvalidOperationException($"Toolchain for {Target.Feature} cannot prepare {plan.Target.Feature}.");
         }
+        bool export = Target.ExportOnly || plan.Products.Count == 0;
+        var args = export ? [] : ConfigureArguments(plan.TargetRules);
+        string key = export ? "export" : CMakeCache.Identity(project, Target, args);
         var map = new CMakeTargetMap();
-        var file = CMakeProjectGenerator.WriteProject(project, plan, sdk, this, map);
-        if (plan.Products.Count == 0 || !Target.IsNative)
+        string file = CMakeProjectGenerator.WriteProject(project, plan, sdk, this, map, key);
+        if (export)
         {
             return new Preparation(file);
         }
 
         string source = Path.GetDirectoryName(file)!;
-        var args = ConfigureArguments(plan.TargetRules);
-        var cache = new CMakeCache(project, Target, sdk, file, args);
+        string build = Path.Combine(BuildPaths.NativeDirectory(project, Target), key);
+        var cache = new CMakeCache(build, file, sdk);
+        var prepared = Configure(project, cache, source, [.. args, $"-DAZGODOTBUILDTOOL_GODOT_CPP={sdk.SourceDirectory}"], map, reply =>
+        {
+            string sdkPlatform = Path.Combine(build, $"az-platform-{Target.Configuration}.txt");
+            if (File.Exists(sdkPlatform) && File.ReadAllText(sdkPlatform).Trim() != Target.PlatformName)
+            {
+                throw new InvalidOperationException($"godot-cpp platform does not match {Target.PlatformName}.");
+            }
+            var sdkSettings = new GodotCppSDK.BuildSettings(
+                reply.Cache.GetValueOrDefault("GODOTCPP_PRECISION", "single"),
+                reply.Cache.GetValueOrDefault("GODOTCPP_THREADS", "ON").ToUpperInvariant() is "ON" or "1" or "TRUE" or "YES");
+            var environment = ResolveEnvironment(reply, plan);
+            var artifacts = CMakeFileApi.RuntimeArtifacts(reply, map);
+            var model = requireModel ? CMakeFileApi.CreateModel(source, build, plan, map, reply, environment) : null;
+            string database = Path.Combine(build, "compile_commands.json");
+            Console.WriteLine($"Toolchain: {reply.Generator}, {reply.CompilerId} {reply.CompilerVersion} ({reply.CompilerPath}), {reply.TargetArchitecture}");
+            return new Preparation(file, build, model, File.Exists(database) ? database : null, artifacts, reply.MultiConfig, sdkSettings);
+        });
+        CMakeCache.Select(project, Target, key);
+        if (generateBindings)
+        {
+            BuildTree(project, build, prepared.MultiConfig, "--target", "generate_bindings");
+        }
+        return prepared;
+    }
+
+    internal T Configure<T>(GodotProject project, CMakeCache cache, string source, IReadOnlyList<string> args,
+        CMakeTargetMap map, Func<CMakeFileApi.Reply, T> read)
+    {
         string build = cache.BuildDirectory;
         bool configure = CMakeFileApi.WriteQuery(build, cache.Fingerprint) || !cache.IsCurrent();
-        CompilationModel model;
         while (true)
         {
             if (configure)
             {
                 cache.Invalidate();
-                CMakeExecutor.Run(project.Root, ["-S", source, "-B", build, .. args,
-                    $"-DAZGODOTBUILDTOOL_GODOT_CPP={sdk.SourceDirectory}"]);
+                CMakeExecutor.Run(project.Root, ["-S", source, "-B", build, .. args]);
             }
             try
             {
                 var reply = CMakeFileApi.ReadReply(build, source, Target, map, cache.Fingerprint);
-                var environment = ResolveEnvironment(reply, plan);
-                model = CMakeFileApi.CreateModel(source, build, plan, map, reply, environment);
-                if (!configure && !cache.Matches(environment))
+                if (!configure && !cache.Matches(reply))
                 {
                     configure = true;
                     continue;
                 }
-                cache.Record(environment);
-                break;
+                if (reply.TargetSystem != SystemName || Target.Request.Generator is string name && reply.Generator != name)
+                {
+                    throw new InvalidOperationException($"Unexpected CMake target {reply.TargetSystem}, generator {reply.Generator}.");
+                }
+                if (Target.Request.Compiler is string compiler)
+                {
+                    ValidateCompiler(compiler, reply);
+                }
+                var result = read(reply);
+                cache.Record(reply);
+                return result;
             }
             catch (Exception e) when (e is JsonException or IOException or InvalidOperationException
                 or KeyNotFoundException or ArgumentException or FormatException)
@@ -62,35 +164,43 @@ internal abstract class CMakeToolChain(BuildTarget target) : BuildToolChain(targ
                 {
                     throw new InvalidOperationException($"Invalid CMake data for {Target.Feature} in '{build}': {e.Message}", e);
                 }
-                // A stale, incomplete or corrupt reply may be recoverable. Retry exactly once.
                 configure = true;
             }
         }
+    }
 
-        if (generateBindings)
-        {
-            CMakeExecutor.Run(project.Root, "--build", build, "--config", Target.Configuration, "--target", "generate_bindings");
-        }
-        string database = Path.Combine(build, "compile_commands.json");
-        return new Preparation(file, build, model, File.Exists(database) ? database : null);
+    private void BuildTree(GodotProject project, string build, bool multiConfig, params string[] options)
+    {
+        string[] config = multiConfig ? ["--config", Target.Configuration] : [];
+        CMakeExecutor.Run(project.Root, ["--build", build, .. config, .. options]);
     }
 
     public override void Build(GodotProject project, Preparation prepared)
     {
-        if (prepared.Compilation?.Target != Target || prepared.BuildDirectory is not string build)
+        if (prepared.Artifacts == null || prepared.BuildDirectory is not string build)
         {
             throw new InvalidOperationException($"No configured build for {Target.Feature}.");
         }
         string[] parallel = Environment.GetEnvironmentVariable("CMAKE_BUILD_PARALLEL_LEVEL") is null ? ["--parallel"] : [];
-        CMakeExecutor.Run(project.Root, ["--build", build, "--config", Target.Configuration, .. parallel]);
+        BuildTree(project, build, prepared.MultiConfig, parallel);
     }
 
-    public override void Clean(GodotProject project)
+    public override BuildTarget ResolveCleanTarget(GodotProject project) =>
+        CMakeCache.Selected(project, Target) is { } selected ? Target with { Architecture = selected.Architecture } : Target;
+
+    public override bool Clean(GodotProject project)
     {
+        bool scoped = CMakeCache.IsScoped(Target);
+        string? selected = scoped ? CMakeCache.Selected(project, Target)?.Key : null;
         foreach (var build in CMakeCache.ConfiguredTrees(project, Target))
         {
-            CMakeExecutor.Run(project.Root, "--build", build, "--config", Target.Configuration, "--target", "clean");
+            if (!scoped || Path.GetFileName(build) == selected)
+            {
+                CMakeExecutor.Run(project.Root, "--build", build, "--config", Target.Configuration, "--target", "clean");
+            }
         }
+        string owner = BuildPaths.DeploymentOwner(project, Target);
+        return !scoped || selected != null && File.Exists(owner) && File.ReadLines(owner).FirstOrDefault() == selected;
     }
 
     public static string Quote(string value)
@@ -116,9 +226,8 @@ internal abstract class CMakeToolChain(BuildTarget target) : BuildToolChain(targ
         _ => throw new InvalidOperationException($"Expected a fixed C++ standard, got {(int)standard}.")
     };
 
-    // CMake's mapping is also needed by header-only modules with no compile group.
-    // A toolchain can supply its own Latest switch instead of using CMake's latest level.
-    protected static void WriteStandardMappings(StringBuilder cmake, NativeBuildPlan plan, string? latestOption = null)
+    // Retain CMake's mapping for header-only modules that have no compile command.
+    public static void WriteStandardMappings(StringBuilder cmake, NativeBuildPlan plan)
     {
         cmake.AppendLine("""
             set(_az_mode STANDARD)
@@ -128,43 +237,33 @@ internal abstract class CMakeToolChain(BuildTarget target) : BuildToolChain(targ
             """);
         foreach (var standard in RequestedStandards(plan))
         {
-            string option;
-            if (standard != CppStandardVersion.Latest)
-            {
-                option = "${CMAKE_CXX" + StandardNumber(standard) + "_${_az_mode}_COMPILE_OPTION}";
-            }
-            else if (latestOption is not null)
-            {
-                option = latestOption;
-            }
-            else
+            string level;
+            if (standard == CppStandardVersion.Latest)
             {
                 cmake.AppendLine("""
-                    set(_az_latest 0)
-                    foreach(_az_feature IN LISTS CMAKE_CXX_COMPILE_FEATURES)
-                        if(_az_feature MATCHES "^cxx_std_([0-9]+)$")
-                            if(NOT CMAKE_MATCH_1 EQUAL 98 AND CMAKE_MATCH_1 GREATER _az_latest)
-                                set(_az_latest ${CMAKE_MATCH_1})
+                    set(_az_latest "${CMAKE_CXX_STANDARD_LATEST}")
+                    if(NOT _az_latest)
+                        set(_az_latest 0)
+                        foreach(_az_feature IN LISTS CMAKE_CXX_COMPILE_FEATURES)
+                            if(_az_feature MATCHES "^cxx_std_([0-9]+)$")
+                                if(NOT CMAKE_MATCH_1 EQUAL 98 AND CMAKE_MATCH_1 GREATER _az_latest)
+                                    set(_az_latest ${CMAKE_MATCH_1})
+                                endif()
                             endif()
-                        endif()
-                    endforeach()
-                    if(_az_latest LESS 17)
+                        endforeach()
+                    endif()
+                    if(_az_latest LESS 17 OR _az_latest EQUAL 98)
                         message(FATAL_ERROR "Latest requires C++17 or newer")
                     endif()
                     """);
-                option = "${CMAKE_CXX${_az_latest}_${_az_mode}_COMPILE_OPTION}";
+                level = "${_az_latest}";
             }
+            else
+            {
+                level = StandardNumber(standard).ToString();
+            }
+            string option = "${CMAKE_CXX" + level + "_${_az_mode}_COMPILE_OPTION}";
             cmake.AppendLine($"set(AZ_CXX_{CppCompileEnvironment.StandardKey(standard)} \"{option}\" CACHE INTERNAL \"\")");
         }
-    }
-
-    protected static string StandardMapping(CMakeFileApi.Reply reply, CppStandardVersion standard)
-    {
-        string key = "AZ_CXX_" + CppCompileEnvironment.StandardKey(standard);
-        if (!reply.Cache.TryGetValue(key, out var option) || string.IsNullOrWhiteSpace(option))
-        {
-            throw new InvalidOperationException($"Missing C++ standard mapping '{key}' for {reply.CompilerId}.");
-        }
-        return option;
     }
 }

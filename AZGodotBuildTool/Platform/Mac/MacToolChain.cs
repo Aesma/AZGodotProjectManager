@@ -4,59 +4,57 @@ namespace AZGodotBuildTool;
 
 internal sealed class MacToolChain(BuildTarget target) : CMakeToolChain(target)
 {
-    public override IReadOnlyList<string> ConfigureArguments(TargetRules rules)
+    protected override string CompilerDriver(string requested) => PosixCompileOptions.Driver(requested);
+    public override string SystemName => "Darwin";
+
+    public override IEnumerable<string> PlatformArguments(TargetRules rules, CMakeCapabilities.Generator? generator)
     {
-        var mac = (MacTargetRules)rules;
-        var args = new List<string> { "-G", "Ninja" };
-        if ((mac.SdkPath ?? Environment.GetEnvironmentVariable("SDKROOT")) is { Length: > 0 } sdk)
+        foreach (string argument in base.PlatformArguments(rules, generator))
         {
-            args.Add($"-DCMAKE_OSX_SYSROOT={sdk}");
+            yield return argument;
+        }
+        var mac = (MacTargetRules)rules;
+        if (mac.SdkPath is { } sdk)
+        {
+            yield return $"-DCMAKE_OSX_SYSROOT={sdk}";
         }
         if (mac.DeploymentTarget is { } version)
         {
-            args.Add($"-DCMAKE_OSX_DEPLOYMENT_TARGET={version}");
+            yield return $"-DCMAKE_OSX_DEPLOYMENT_TARGET={version}";
         }
-        return args;
     }
 
     public override void WritePlatformSettings(StringBuilder cmake, TargetRules rules)
     {
-        cmake.AppendLine($"set(CMAKE_OSX_ARCHITECTURES {Target.Architecture})");
-        cmake.AppendLine("set(CMAKE_EXPORT_COMPILE_COMMANDS ON)");
+        if (rules.Request.ExplicitArchitecture)
+        {
+            cmake.AppendLine($"set(CMAKE_OSX_ARCHITECTURES {Quote(Target.Architecture.Name)} CACHE STRING \"Target architecture\")");
+        }
     }
 
-    public override void WriteToolChainSettings(StringBuilder cmake, NativeBuildPlan plan)
-    {
+    public override void WriteToolChainSettings(StringBuilder cmake, TargetRules rules) =>
         cmake.AppendLine("""
-            if(NOT (CMAKE_SYSTEM_NAME STREQUAL "Darwin" AND CMAKE_CXX_COMPILER_ID STREQUAL "AppleClang"))
-                message(FATAL_ERROR "macOS requires Apple Clang.")
+            if(CMAKE_OSX_ARCHITECTURES MATCHES ";")
+                message(FATAL_ERROR "Expected a single macOS architecture, got ${CMAKE_OSX_ARCHITECTURES}.")
             endif()
             set(AZ_MAC_SDK "${CMAKE_OSX_SYSROOT}" CACHE INTERNAL "")
             set(AZ_MAC_DEPLOYMENT_TARGET "${CMAKE_OSX_DEPLOYMENT_TARGET}" CACHE INTERNAL "")
+            set(AZ_MAC_ARCHITECTURES "${CMAKE_OSX_ARCHITECTURES}" CACHE INTERNAL "")
             """);
-        WriteStandardMappings(cmake, plan);
-    }
-
-    public override void WriteLatestStandard(StringBuilder cmake, string name) =>
-        cmake.AppendLine($"set_target_properties({name} PROPERTIES CXX_STANDARD ${{_az_latest}} CXX_STANDARD_REQUIRED ON)");
 
     public override ToolChainEnvironment ResolveEnvironment(CMakeFileApi.Reply reply, NativeBuildPlan plan)
     {
-        if (reply.Generator != "Ninja" || reply.CompilerId != "AppleClang")
-        {
-            throw new InvalidOperationException($"Unexpected macOS toolchain: {reply.CompilerId}, {reply.Generator}.");
-        }
         var mac = (MacTargetRules)plan.TargetRules;
         string? sdk = reply.Cache.GetValueOrDefault("AZ_MAC_SDK");
         string? deployment = reply.Cache.GetValueOrDefault("AZ_MAC_DEPLOYMENT_TARGET");
-        if ((mac.SdkPath != null && sdk != mac.SdkPath) ||
+        // CMake can expand a cached SDK name (e.g. macosx) to its absolute path.
+        if ((mac.SdkPath != null && sdk != mac.SdkPath && reply.Cache.GetValueOrDefault("CMAKE_OSX_SYSROOT") != mac.SdkPath) ||
             (mac.DeploymentTarget != null && deployment != mac.DeploymentTarget))
         {
             throw new InvalidOperationException($"Selected macOS SDK '{sdk}' and deployment target '{deployment}' conflict with the target rules.");
         }
-        var standards = RequestedStandards(plan).ToDictionary(standard => standard,
-            standard => ClangToolChain.ValidateStandardOption(StandardMapping(reply, standard), standard));
-        return new MacToolChainEnvironment(reply.CompilerId, reply.CompilerPath, reply.CompilerVersion, reply.Generator,
-            reply.Cache.GetValueOrDefault("CMAKE_LINKER"), sdk, deployment, standards.AsReadOnly());
+        var architectures = reply.Cache.GetValueOrDefault("AZ_MAC_ARCHITECTURES", "")
+            .Split(';', StringSplitOptions.RemoveEmptyEntries);
+        return new MacToolChainEnvironment(reply.GetSettings(plan), sdk, deployment, architectures);
     }
 }

@@ -6,7 +6,8 @@ internal sealed class BuildToolOptions(string? command)
     public bool Help { get; private set; }
     public DesktopPlatform? Platform { get; private set; }
     public Architecture? Architecture { get; private set; }
-    public string Configuration { get; private set; } = "Debug";
+    public string Configuration { get; private set; } = BuildTarget.Configurations[0];
+    private ToolChainRequest Request { get; set; } = new();
     public List<string> Formats { get; } = [];
 
     [CommandLine("--help", "help")]
@@ -45,11 +46,44 @@ internal sealed class BuildToolOptions(string? command)
     [CommandLine("-Config=")]
     private bool SetConfiguration(string value)
     {
-        if (value is not ("debug" or "release"))
+        var configuration = BuildTarget.Configurations.FirstOrDefault(name => name.Equals(value, StringComparison.OrdinalIgnoreCase));
+        if (configuration is null)
         {
             return false;
         }
-        Configuration = value == "debug" ? "Debug" : "Release";
+        Configuration = configuration;
+        return true;
+    }
+
+    [CommandLine("--compiler")]
+    [CommandLine("-Compiler=")]
+    private bool SetCompiler(string value)
+    {
+        Request = Request with { Compiler = value };
+        return true;
+    }
+
+    [CommandLine("--generator")]
+    [CommandLine("-Generator=")]
+    private bool SetGenerator(string value)
+    {
+        Request = Request with { Generator = value };
+        return true;
+    }
+
+    [CommandLine("--toolset")]
+    [CommandLine("-Toolset=")]
+    private bool SetToolset(string value)
+    {
+        Request = Request with { Toolset = value };
+        return true;
+    }
+
+    [CommandLine("--toolchain-file")]
+    [CommandLine("-ToolchainFile=")]
+    private bool SetToolchainFile(string value)
+    {
+        Request = Request with { ToolchainFile = value };
         return true;
     }
 
@@ -70,7 +104,10 @@ internal sealed class BuildToolOptions(string? command)
     {
         var platform = Platform ?? BuildHostPlatform.Current.Platform;
         var policy = BuildPlatform.Get(platform);
-        var target = new BuildTarget(platform, Architecture ?? policy.DefaultArchitecture, Configuration);
+        var target = new BuildTarget(platform, Architecture ?? policy.DefaultArchitecture, Configuration)
+        {
+            Request = Request with { ExplicitArchitecture = Architecture.HasValue }
+        };
         policy.ValidateTarget(target);
         return target;
     }
@@ -94,11 +131,6 @@ internal sealed class BuildToolOptions(string? command)
             {
                 formats.Add(target.IsNative ? BuildHostPlatform.Current.DefaultProjectFileFormat : backend);
             }
-        }
-        if (!target.IsNative && !formats.SetEquals([backend]))
-        {
-            throw new InvalidOperationException(
-                $"Use generate --ide {backend.Name.ToLowerInvariant()} for {target.Key} on this host; build or clean on {target.Key}.");
         }
         return formats;
     }

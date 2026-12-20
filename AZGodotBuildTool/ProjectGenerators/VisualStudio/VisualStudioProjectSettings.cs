@@ -10,10 +10,26 @@ internal sealed record VisualStudioProjectSettings(
     IReadOnlyList<string> Definitions,
     IReadOnlyList<string> CompileOptions)
 {
+    private static string CommandArgument(string value)
+    {
+        if (value.Length > 0 && value.All(c => char.IsAsciiLetterOrDigit(c) || c == '-'))
+        {
+            return value;
+        }
+        if (value.IndexOfAny(['"', '\r', '\n']) >= 0)
+        {
+            throw new InvalidOperationException("Visual Studio command arguments cannot contain quotes or line breaks.");
+        }
+        // NMake runs through MSBuild Exec (a batch file). Escape both expansion layers
+        // and double trailing backslashes before the closing Windows argument quote.
+        string escaped = value.Replace("%", "%25%25").Replace("$", "%24");
+        return "\"" + escaped + new string('\\', value.Length - value.TrimEnd('\\').Length) + "\"";
+    }
+
     public static VisualStudioProjectSettings Create(string config, BuildToolCommand tool, IdeProjectSettings? project)
     {
-        string invocation = string.Join(' ', tool.Arguments.Prepend(tool.Executable).Select(path => $"\"{path}\""));
-        string Command(string action) => $"{invocation} {action} --config {config.ToLowerInvariant()}";
+        string Command(string action) => string.Join(' ',
+            tool.ArgumentsFor(config, action).Prepend(tool.Executable).Select(CommandArgument));
 
         if (project is null)
         {

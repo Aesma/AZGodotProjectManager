@@ -2,6 +2,9 @@ namespace AZGodotBuildTool;
 
 public sealed record BuildTarget(DesktopPlatform Platform, Architecture Architecture, string Configuration)
 {
+    internal static IReadOnlyList<string> Configurations { get; } = ["Debug", "Release"];
+    internal ToolChainRequest Request { get; init; } = new();
+    internal bool ExportOnly { get; init; }
     internal bool IsNative => Platform == BuildHostPlatform.Current.Platform &&
         Architecture == BuildHostPlatform.Current.Architecture;
     internal string PlatformName => Platform.Name.ToLowerInvariant();

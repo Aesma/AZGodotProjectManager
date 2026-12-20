@@ -11,6 +11,7 @@ internal abstract class BuildPlatform(DesktopPlatform platform, Architecture cro
     public IReadOnlyList<Architecture> Architectures { get; } = [crossDefault, .. others];
     public Architecture DefaultArchitecture => Platform == BuildHostPlatform.Current.Platform
         ? BuildHostPlatform.Current.Architecture : crossDefault;
+    public virtual IReadOnlyList<string> ToolChainVariables => [];
     public abstract string BinaryExtension { get; }
     public abstract PlatformPath Paths { get; }
     public abstract GodotPlatform Godot { get; }

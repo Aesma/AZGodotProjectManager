@@ -15,8 +15,11 @@ internal static class Program
             All commands accept -Platform=..., -Arch=... and -Config=Debug|Release.
             generate accepts -ProjectFileFormat={formats} and the following switches: {flags}.
             Repeat or mix options to request several formats. The local default is {BuildHostPlatform.Current.DefaultProjectFileFormat}.
-            Foreign targets support only generate --ide {toolChain.BackendName.ToLowerInvariant()}.
-            Run from a Godot project or any of its subdirectories. Builds default to this OS, process architecture and Debug.
+            Optional: --compiler name-or-path, --generator name, --toolset name, --toolchain-file path.
+            Equivalent: -Compiler=..., -Generator=..., -Toolset=..., -ToolchainFile=....
+            Run from a Godot project or any of its subdirectories. Builds default to this OS and Debug.
+            CMake chooses the compiler, generator and target architecture unless specified. Tool paths are project-relative.
+            For cross builds select a compatible toolchain. Use generate --ide {toolChain.BackendName.ToLowerInvariant()} to export a foreign target.
             Godot {GodotApiRange.Supported}. The API follows [application] config/features in project.godot.
             [AZGodotBuildTool] tool_path and godot_cpp_path can be absolute or relative to the project root.
             Defaults: the current tool and <project>/.build/godot-cpp.
@@ -43,11 +46,30 @@ internal static class Program
             }
 
             var formats = options.ResolveFormats(chain);
-            var builder = new NativeBuilder(chain, formats);
             var project = ProjectDiscovery.Find(Environment.CurrentDirectory);
             Directory.CreateDirectory(project.BuildDirectory);
             using var buildLock = new FileStream(Path.Combine(project.BuildDirectory, "build.lock"),
                 FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+            var request = target.Request.ResolvePaths(project);
+            if (command != "clean" && request.ToolchainFile != null && !File.Exists(request.ToolchainFile))
+            {
+                throw new InvalidOperationException($"Toolchain file not found: {request.ToolchainFile}");
+            }
+            var platform = BuildPlatform.Get(target.Platform);
+            if (target.Request != request)
+            {
+                target = target with { Request = request };
+                chain = platform.CreateToolChain(target);
+            }
+            var libraries = command == "clean" ? [] : ProjectDiscovery.DiscoverLibraries(project);
+            bool backendOnly = formats.SetEquals([new ProjectFileFormat(chain.BackendName)]);
+            target = command == "clean" ? chain.ResolveCleanTarget(project)
+                : chain.ResolveTarget(project, backendOnly, libraries.Count > 0);
+            if (chain.Target != target)
+            {
+                chain = platform.CreateToolChain(target);
+            }
+            var builder = new NativeBuilder(chain, formats, libraries);
             Console.WriteLine($"Project: {project.Root} ({target.Configuration}, {target.Key}, Godot API {project.ApiVersion})");
             switch (command)
             {

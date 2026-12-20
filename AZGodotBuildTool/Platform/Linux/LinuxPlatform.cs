@@ -1,6 +1,7 @@
 namespace AZGodotBuildTool;
 
-internal sealed class LinuxPlatform() : BuildPlatform(DesktopPlatform.Linux, Architecture.X64, Architecture.Arm64)
+internal sealed class LinuxPlatform() : BuildPlatform(DesktopPlatform.Linux,
+    Architecture.X64, Architecture.Arm64, Architecture.X86, Architecture.Arm32)
 {
     public override string BinaryExtension => ".so";
     public override PlatformPath Paths { get; } = new(path => path.StartsWith('/'));

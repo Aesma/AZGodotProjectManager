@@ -13,9 +13,28 @@ internal static class CMakeFileApi
         ["codemodel"] = 2, ["toolchains"] = 1, ["cache"] = 2
     };
 
-    internal sealed record Reply(string CompilerId, string CompilerPath, string CompilerVersion,
-        string Generator, string GeneratorPlatform, IReadOnlyDictionary<string, string> Cache,
-        IReadOnlyDictionary<string, JsonElement> Targets);
+    internal sealed record Reply(string BuildDirectory, string CMakeVersion,
+        string CompilerId, string CompilerPath, string CompilerVersion, string? CompilerTarget,
+        string Generator, string GeneratorPlatform, bool MultiConfig,
+        IReadOnlyList<string> ImplicitIncludeDirectories, IReadOnlyList<string> ImplicitLibraryDirectories,
+        IReadOnlyList<string> ImplicitLibraries, IReadOnlyDictionary<string, string> Cache,
+        IReadOnlyDictionary<string, JsonElement> Targets)
+    {
+        public ToolChainEnvironment.Settings GetSettings(NativeBuildPlan plan)
+        {
+            var standards = CMakeToolChain.RequestedStandards(plan).ToDictionary(standard => standard,
+                standard => Cache.GetValueOrDefault("AZ_CXX_" + CppCompileEnvironment.StandardKey(standard), ""));
+            return new(CompilerId, CompilerPath, CompilerVersion, CompilerFrontend, SimulateId, CompilerTarget,
+                TargetSystem, TargetArchitecture, Generator, GeneratorPlatform, MultiConfig, Cache.GetValueOrDefault("CMAKE_LINKER"),
+                ImplicitIncludeDirectories, ImplicitLibraryDirectories, ImplicitLibraries, standards.AsReadOnly());
+        }
+
+        public string CompilerFrontend => Cache.GetValueOrDefault("AZ_COMPILER_FRONTEND", "");
+        public string? SimulateId => Cache.GetValueOrDefault("AZ_SIMULATE_ID");
+        public string TargetSystem => Cache["AZ_TARGET_SYSTEM"];
+        public Architecture TargetArchitecture => Architecture.TryParse(Cache["AZ_TARGET_ARCH"], out var arch)
+            ? arch : throw new InvalidOperationException($"Unknown CMake target architecture '{Cache["AZ_TARGET_ARCH"]}'.");
+    }
 
     public static bool WriteQuery(string build, string fingerprint)
     {
@@ -84,7 +103,7 @@ internal static class CMakeFileApi
             throw new InvalidOperationException($"Missing {target.Configuration} configuration in '{indexFile}'.");
         }
         var targets = new Dictionary<string, JsonElement>(StringComparer.Ordinal);
-        foreach (var reference in config.GetProperty("targets").EnumerateArray())
+        foreach (var reference in config.TryGetProperty("targets", out var refs) ? refs.EnumerateArray().ToArray() : [])
         {
             var name = Text(reference, "name");
             if (!map.Targets.TryGetValue(name, out var expected))
@@ -105,14 +124,50 @@ internal static class CMakeFileApi
                 throw new InvalidOperationException($"No CMake target '{name}' in {target.Configuration}.");
             }
         }
-        return new Reply(Text(compiler, "id"), Text(compiler, "path"), Text(compiler, "version"),
-            Text(generator, "name"), generator.TryGetProperty("platform", out var platform) ? platform.GetString() ?? "" : "",
+        string? Optional(string name) => compiler.TryGetProperty(name, out var value) ? value.GetString() : null;
+        IReadOnlyList<string> Implicit(string name) =>
+            compiler.TryGetProperty("implicit", out var data) && data.TryGetProperty(name, out var values)
+                ? values.EnumerateArray().Select(value => value.GetString()!).ToArray() : [];
+        string platform = cache.GetValueOrDefault("AZ_GENERATOR_PLATFORM", "");
+        if (platform.Length == 0 && generator.TryGetProperty("platform", out var value))
+        {
+            platform = value.GetString() ?? "";
+        }
+        return new Reply(build, Text(index.GetProperty("cmake").GetProperty("version"), "string"),
+            Optional("id") ?? "", Optional("path") ?? "", Optional("version") ?? "", Optional("target"),
+            Text(generator, "name"), platform, generator.GetProperty("multiConfig").GetBoolean(),
+            Implicit("includeDirectories"), Implicit("linkDirectories"), Implicit("linkLibraries"),
             cache.AsReadOnly(), targets.AsReadOnly());
+    }
+
+    public static IReadOnlyDictionary<NativeProduct, string> RuntimeArtifacts(Reply reply, CMakeTargetMap map)
+    {
+        var files = new Dictionary<NativeProduct, string>();
+        foreach (var (name, expected) in map.Targets.Where(pair => pair.Value.Kind == "SHARED_LIBRARY"))
+        {
+            var item = reply.Targets[name];
+            string binary = Text(item, "nameOnDisk");
+            var file = item.GetProperty("artifacts").EnumerateArray()
+                .Select(entry => Path.GetFullPath(Text(entry, "path"), reply.BuildDirectory))
+                .SingleOrDefault(path => BuildHostPlatform.Current.PathComparer.Equals(Path.GetFileName(path), binary));
+            string relative = file == null ? "" : Path.GetRelativePath(reply.BuildDirectory, file);
+            if (file == null || Path.IsPathRooted(relative) || relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            {
+                throw new InvalidOperationException($"Missing or unexpected runtime artifact '{binary}' for '{name}'.");
+            }
+            files.Add(expected.Product, file);
+        }
+        return files.AsReadOnly();
     }
 
     public static CompilationModel CreateModel(string source, string build, NativeBuildPlan plan, CMakeTargetMap map,
         Reply reply, ToolChainEnvironment environment)
     {
+        if (string.IsNullOrEmpty(reply.CompilerPath))
+        {
+            throw new InvalidOperationException($"CMake did not report a C++ compiler path for {plan.Target.Feature}.");
+        }
+        var database = CMakeCompilationDatabase.Load(build, plan.Target);
         var units = new List<CompileUnit>();
         foreach (var (name, target) in map.Targets)
         {
@@ -155,12 +210,13 @@ internal static class CMakeFileApi
                     compile.CppStandard, options, environment)
                 {
                     BackendTarget = name,
+                    Sysroot = group.TryGetProperty("sysroot", out var sysroot) ? Text(sysroot, "path") : null,
                     BackendProjectDirectory = directory,
                     CommandFragments = options,
                     LanguageStandard = group.TryGetProperty("languageStandard", out var language)
                         ? Text(language, "standard") : null
                 };
-                var completed = environment.Complete(unit);
+                var completed = database?.Complete(unit) ?? environment.Complete(unit);
                 ValidateUnit(completed, compile);
                 units.Add(completed);
             }

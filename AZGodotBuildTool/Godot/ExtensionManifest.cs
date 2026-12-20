@@ -115,18 +115,23 @@ internal static class ExtensionManifest
         }
     }
 
-    public static void Deploy(GodotProject project, NativeBuildPlan plan, List<NativeLibrary> conflicts)
+    public static void Deploy(GodotProject project, NativeBuildPlan plan, List<NativeLibrary> conflicts,
+        BuildToolChain.Preparation prepared)
     {
         var target = plan.Target;
         // The native build may take time. Recheck ownership before replacing any descriptors.
         CheckDestinations(plan.Products.Select(product => product.Owner).Concat(conflicts).Distinct().ToList());
         var changes = new DeploymentFiles();
+        var artifacts = prepared.Artifacts ?? throw new InvalidOperationException("Missing build artifacts.");
+        changes.Write(BuildPaths.DeploymentOwner(project, target), [Path.GetFileName(prepared.BuildDirectory!)]);
         var runtimeFiles = new Dictionary<NativeProduct, Dictionary<string, string>>();
         foreach (var product in plan.Products)
         {
             var files = RuntimeFiles(product, plan);
             runtimeFiles.Add(product, files);
-            string stage = Path.GetDirectoryName(BuildPaths.StagedBinary(project, product, target))!;
+            string binary = BuildPaths.StagedBinary(project, product, target);
+            string stage = Path.GetDirectoryName(binary)!;
+            changes.Copy(artifacts[product], binary);
             string manifest = Path.Combine(stage, product.Owner.Name + ".gdextension");
             var lines = EmptyDescriptor(product.Owner.Symbol, $"compatibility_minimum = \"{project.ApiVersion}\"");
             SetMapping(lines, "[libraries]", target.Feature, $"\"./{product.Owner.BinaryName(target)}\"");
@@ -148,7 +153,7 @@ internal static class ExtensionManifest
             CheckInstalledPaths(project, library, target, runtimeFiles[product].Keys);
             string binaryFolder = NativeLibrary.BinaryFolder(target);
             string folder = Path.Combine(library.Destination, binaryFolder);
-            changes.Copy(BuildPaths.StagedBinary(project, product, target), Path.Combine(folder, library.BinaryName(target)));
+            changes.Copy(artifacts[product], Path.Combine(folder, library.BinaryName(target)));
             string[] previous = File.Exists(library.Manifest) ? File.ReadAllLines(library.Manifest) : [];
             string minimum = $"compatibility_minimum = \"{project.ApiVersion}\"";
             bool reset = conflicts.Contains(library);
@@ -165,7 +170,7 @@ internal static class ExtensionManifest
         }
         string stageRoot = BuildPaths.StageDirectory(project, target);
         var staged = plan.Products.Select(product => product.TargetName).ToHashSet(StringComparer.Ordinal);
-        foreach (var directory in Directory.EnumerateDirectories(stageRoot))
+        foreach (var directory in Directory.Exists(stageRoot) ? Directory.EnumerateDirectories(stageRoot) : [])
         {
             if (!staged.Contains(Path.GetFileName(directory)))
             {
@@ -243,9 +248,11 @@ internal static class ExtensionManifest
             return;
         }
         var stages = Directory.EnumerateDirectories(stageRoot)
-            .Where(dir => Version.TryParse(Path.GetFileName(dir), out _))
+            .Where(dir => Version.TryParse(Path.GetFileName(dir), out _) &&
+                (!variant.Request.HasSelection || Path.GetFileName(dir) == project.ApiVersion))
             .Select(variant.ConfigPath);
         var changes = new DeploymentFiles();
+        changes.Delete(BuildPaths.DeploymentOwner(project, variant));
         string suffix = variant.Suffix;
         foreach (string targetDir in stages.Where(Directory.Exists).SelectMany(Directory.EnumerateDirectories))
         {

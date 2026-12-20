@@ -2,6 +2,8 @@ namespace AZGodotBuildTool;
 
 internal sealed class MacPlatform() : BuildPlatform(DesktopPlatform.MacOS, Architecture.Arm64, Architecture.X64)
 {
+    public override IReadOnlyList<string> ToolChainVariables =>
+        ["SDKROOT", "MACOSX_DEPLOYMENT_TARGET", "DEVELOPER_DIR", "CMAKE_OSX_ARCHITECTURES"];
     public override string BinaryExtension => ".dylib";
     public override PlatformPath Paths { get; } = new(path => path.StartsWith('/'));
     public override GodotPlatform Godot { get; } = new MacGodotPlatform();

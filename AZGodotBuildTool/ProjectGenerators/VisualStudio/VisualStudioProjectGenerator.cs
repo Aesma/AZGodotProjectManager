@@ -19,12 +19,12 @@ internal sealed class VisualStudioProjectGenerator : ProjectGenerator
     public override ProjectFileFormat Format => ProjectFileFormat.VisualStudio;
     public override IReadOnlyList<string> Aliases => ["vs"];
     public override bool SupportsTarget(BuildTarget target) => VisualStudioPlatformAdapter.SupportsTarget(target);
-    public override IReadOnlyList<string> Configurations { get; } = ["Debug", "Release"];
+    public override IReadOnlyList<string> Configurations => BuildTarget.Configurations;
 
     public override void Generate(GodotProject project, BuildTarget target, IReadOnlyList<NativeLibrary> libraries,
         IReadOnlyDictionary<string, IdeBuildSettings> settings)
     {
-        var platform = VisualStudioPlatformAdapter.PlatformName(target);
+        var (platform, majorVersion) = VisualStudioPlatformAdapter.SolutionSettings(target, settings.Values);
         var name = Path.GetFileName(project.Root);
         var solution = Path.Combine(project.Root, name + ".AZGodotBuildTool.sln");
         var folder = BuildPaths.IdeDirectory(project);
@@ -32,8 +32,8 @@ internal sealed class VisualStudioProjectGenerator : ProjectGenerator
         var projects = libraries.Count > 0 ? libraries : [NativeLibrary.FromDirectory(project.Root, false)];
         var names = projects.ToDictionary(library => library, library => libraries.Count == 0
             ? library.Name : settings[Configurations[0]].Projects[library].TargetName);
-        var files = new Dictionary<string, string> { [solution] = Solution(projects, names, platform) };
-        var command = BuildToolCommand.Resolve(project);
+        var files = new Dictionary<string, string> { [solution] = Solution(projects, names, platform, majorVersion) };
+        var command = BuildToolCommand.Resolve(project, target);
         foreach (var library in projects)
         {
             var path = Path.Combine(folder, ProjectFileName(library));
@@ -95,9 +95,15 @@ internal sealed class VisualStudioProjectGenerator : ProjectGenerator
                 Property("ConfigurationType", "Makefile"));
             if (project is not null)
             {
-                settings.Add(Property("PlatformToolset", view.PlatformToolset!),
-                    Property("WindowsTargetPlatformVersion", view.WindowsTargetPlatformVersion!),
-                    Property("NMakeIncludeSearchPath", PropertyList(view.IncludeDirectories)),
+                if (!string.IsNullOrWhiteSpace(view.PlatformToolset))
+                {
+                    settings.Add(Property("PlatformToolset", view.PlatformToolset));
+                }
+                if (!string.IsNullOrWhiteSpace(view.WindowsTargetPlatformVersion))
+                {
+                    settings.Add(Property("WindowsTargetPlatformVersion", view.WindowsTargetPlatformVersion));
+                }
+                settings.Add(Property("NMakeIncludeSearchPath", PropertyList(view.IncludeDirectories)),
                     Property("NMakePreprocessorDefinitions", PropertyList(view.Definitions)));
             }
             root.Add(settings);
@@ -113,7 +119,7 @@ internal sealed class VisualStudioProjectGenerator : ProjectGenerator
                 Property("NMakeCleanCommandLine", view.CleanCommand),
                 // The source set is discovered by AZGodotBuildTool, including files unknown to the IDE.
                 Property("NMakeOutput", @"$(IntDir)AZGodotBuildTool-always-invoke"),
-                Property("AdditionalOptions", string.Join(' ', view.CompileOptions.Append("$(AdditionalOptions)")))));
+                Property("AdditionalOptions", string.Join(' ', view.CompileOptions.Select(QuoteOption).Append("$(AdditionalOptions)")))));
         }
         var sources = new XElement(Ms + "ItemGroup");
         foreach (var (kind, path, module) in items)
@@ -147,7 +153,7 @@ internal sealed class VisualStudioProjectGenerator : ProjectGenerator
                     {
                         // Emit the file's complete options instead of appending a second language mode.
                         item.Add(new XElement(Ms + "AdditionalOptions", Condition(config),
-                            string.Join(' ', options.Append("%(AdditionalOptions)"))));
+                            string.Join(' ', options.Select(QuoteOption).Append("%(AdditionalOptions)"))));
                     }
                 }
             }
@@ -155,6 +161,27 @@ internal sealed class VisualStudioProjectGenerator : ProjectGenerator
         }
         root.Add(sources, Import("Microsoft.Cpp.targets"));
         return Xml(root);
+    }
+
+    private static string QuoteOption(string value)
+    {
+        if (!value.Any(char.IsWhiteSpace) && !value.Contains('"'))
+        {
+            return value;
+        }
+        var quoted = new StringBuilder("\"");
+        int slashes = 0;
+        foreach (char c in value)
+        {
+            if (c == '\\')
+            {
+                slashes++;
+                continue;
+            }
+            quoted.Append('\\', c == '"' ? 2 * slashes + 1 : slashes).Append(c);
+            slashes = 0;
+        }
+        return quoted.Append('\\', 2 * slashes).Append('"').ToString();
     }
 
     private static string PropertyList(IEnumerable<string> values) =>
@@ -183,11 +210,15 @@ internal sealed class VisualStudioProjectGenerator : ProjectGenerator
                 Property("UniqueIdentifier", Id(g))))), entries));
     }
 
-    private string Solution(IReadOnlyList<NativeLibrary> projects, Dictionary<NativeLibrary, string> names, string platform)
+    private string Solution(IReadOnlyList<NativeLibrary> projects, Dictionary<NativeLibrary, string> names,
+        string platform, int? majorVersion)
     {
         var text = new StringBuilder();
         text.AppendLine("Microsoft Visual Studio Solution File, Format Version 12.00");
-        text.AppendLine("# Visual Studio Version 17");
+        if (majorVersion.HasValue)
+        {
+            text.AppendLine($"# Visual Studio Version {majorVersion}");
+        }
         text.AppendLine("# " + Signature);
         var addons = projects.Where(l => l.IsAddon).ToArray();
         var addonFolderId = Id("solution-folder/addon");

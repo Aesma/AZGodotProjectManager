@@ -4,6 +4,9 @@ namespace AZGodotBuildTool;
 
 internal sealed record GodotCppSDK(string SourceDirectory, string ApiFile)
 {
+    // Projects with only prebuilt addons have no configured SDK to query.
+    internal sealed record BuildSettings(string Precision = "single", bool Threads = true);
+
     public static GodotCppSDK Resolve(GodotProject project, bool validate)
     {
         string root = project.GodotCppSourceDir;
