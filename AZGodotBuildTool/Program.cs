@@ -10,14 +10,16 @@ internal static class Program
         string flags = string.Join(", ", ProjectGeneratorFactory.FormatNames.Concat(ProjectGeneratorFactory.Aliases)
             .Select(name => "-" + name));
         return $"""
-            AZGodotBuildTool generate [--ide format] [--platform {platforms}] [--arch {architectures}] [--config debug|release]
-            AZGodotBuildTool build|clean|rebuild [--platform {platforms}] [--arch {architectures}] [--config debug|release]
-            All commands accept -Platform=..., -Arch=... and -Config=Debug|Release.
+            AZGodotBuildTool generate [--target game|editor] [--ide format] [--platform {platforms}] [--arch {architectures}] [--config debug|release]
+            AZGodotBuildTool build|clean|rebuild [--target game|editor] [--platform {platforms}] [--arch {architectures}] [--config debug|release]
+            AZGodotBuildTool export --preset <name> [--config debug|release] [--platform {platforms}] [--arch {architectures}]
+            export builds Game only. Set GODOT to the editor executable or put godot on PATH.
+            All commands accept -Platform=..., -Arch=..., -Target=Game|Editor and -Config=Debug|Release.
             generate accepts -ProjectFileFormat={formats} and the following switches: {flags}.
             Repeat or mix options to request several formats. The local default is {BuildHostPlatform.Current.DefaultProjectFileFormat}.
             Optional: --compiler name-or-path, --generator name, --toolset name, --toolchain-file path.
             Equivalent: -Compiler=..., -Generator=..., -Toolset=..., -ToolchainFile=....
-            Run from a Godot project or any of its subdirectories. Builds default to this OS and Debug.
+            Run from a Godot project or any of its subdirectories. Builds default to this OS, Game and Debug.
             CMake chooses the compiler, generator and target architecture unless specified. Tool paths are project-relative.
             For cross builds select a compatible toolchain. Use generate --ide {toolChain.BackendName.ToLowerInvariant()} to export a foreign target.
             Godot {GodotApiRange.Supported}. The API follows [application] config/features in project.godot.
@@ -32,7 +34,7 @@ internal static class Program
         try
         {
             BuildPlatformFactory.Initialize();
-            string? command = args is ["build" or "clean" or "rebuild" or "generate", ..] ? args[0] : null;
+            string? command = args is ["build" or "clean" or "rebuild" or "generate" or "export", ..] ? args[0] : null;
             var options = new BuildToolOptions(command);
             bool valid = CommandLineArguments.ApplyTo(args.AsSpan(command is null ? 0 : 1), options);
             var target = valid && !options.Help ? options.GetTarget() :
@@ -62,17 +64,19 @@ internal static class Program
                 chain = platform.CreateToolChain(target);
             }
             var libraries = command == "clean" ? [] : ProjectDiscovery.DiscoverLibraries(project);
+            var rules = new ModuleRulesLoader(project, libraries);
             bool backendOnly = formats.SetEquals([new ProjectFileFormat(chain.BackendName)]);
             target = command == "clean" ? chain.ResolveCleanTarget(project)
-                : chain.ResolveTarget(project, backendOnly, libraries.Count > 0);
+                : chain.ResolveTarget(project, backendOnly, rules.HasActiveModules(target.Type));
             if (chain.Target != target)
             {
                 chain = platform.CreateToolChain(target);
             }
-            var builder = new NativeBuilder(chain, formats, libraries);
-            Console.WriteLine($"Project: {project.Root} ({target.Configuration}, {target.Key}, Godot API {project.ApiVersion})");
+            var builder = new NativeBuilder(chain, formats, libraries, rules);
+            Console.WriteLine($"Project: {project.Root} ({target.Type} {target.Configuration}, {target.Key}, Godot API {project.ApiVersion})");
             switch (command)
             {
+                case "export": GameExporter.Export(project, builder, target, options.Preset!); break;
                 case "generate": builder.Generate(project); break;
                 case "build": builder.Build(project); break;
                 case "clean": builder.Clean(project); break;
@@ -81,7 +85,7 @@ internal static class Program
             }
             return 0;
         }
-        catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException
+        catch (Exception e) when (e is InvalidOperationException or IOException or UnauthorizedAccessException or InvalidDataException
                                      or System.ComponentModel.Win32Exception or System.Text.Json.JsonException
                                      or MemberAccessException or System.Reflection.TargetInvocationException)
         {

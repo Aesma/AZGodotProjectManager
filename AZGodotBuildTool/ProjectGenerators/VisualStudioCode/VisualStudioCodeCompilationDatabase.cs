@@ -16,12 +16,8 @@ internal static class VisualStudioCodeCompilationDatabase
                 throw new InvalidOperationException($"Missing {model.Target.Feature} project settings for '{library.Name}'.");
             }
             Add(project.ProductUnit);
-            foreach (var module in library.Modules)
+            foreach (var settings in project.Modules.Values)
             {
-                if (!project.Modules.TryGetValue(module, out var settings))
-                {
-                    throw new InvalidOperationException($"Missing {model.Target.Feature} module settings for '{module.Name}'.");
-                }
                 // Includes generated classes.cpp. Header-only modules have no command to publish.
                 foreach (var unit in settings.Units.Values)
                 {

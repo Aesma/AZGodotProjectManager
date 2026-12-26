@@ -21,7 +21,7 @@ internal sealed record IdeBuildSettings(
             var units = products[product].ToLookup(unit => unit.Module);
             var project = units[null].SingleOrDefault()
                 ?? throw new InvalidOperationException($"Missing product settings for {product.TargetName} ({model.Target.Feature}).");
-            var modules = library.Modules.ToDictionary(module => module,
+            var modules = library.Modules.Where(plan.IsActive).ToDictionary(module => module,
                 module => IdeModuleSettings.Create(plan, project, module, units[module]));
             projects.Add(library, new IdeProjectSettings(project, modules.AsReadOnly()));
         }

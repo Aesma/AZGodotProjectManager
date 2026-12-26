@@ -15,8 +15,16 @@ internal class GodotPlatform
         {
             target.PlatformName, target.Architecture.Name, target.Architecture.Family,
             target.Architecture.Bits.ToString(CultureInfo.InvariantCulture),
-            config, "pc", sdk.Precision, "template", "template_" + config
+            "pc", sdk.Precision
         };
+        if (target.Type == TargetType.Editor)
+        {
+            features.UnionWith(["debug", "editor", "editor_hint"]);
+        }
+        else
+        {
+            features.UnionWith([config, "template", "template_" + config]);
+        }
         if (sdk.Threads)
         {
             features.Add("threads");

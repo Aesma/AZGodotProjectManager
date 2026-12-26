@@ -25,6 +25,38 @@ internal static class ExtensionManifest
         }
     }
 
+    // A source directory can disappear between builds. A copied prebuilt addon
+    // may have the same generator signature, so require a local deployment record.
+    public static List<NativeLibrary> DeploymentLibraries(GodotProject project, List<NativeLibrary> sources)
+    {
+        var result = sources.ToList();
+        var addons = Path.Combine(project.Root, "addons");
+        IEnumerable<string> directories = Directory.Exists(addons) ? Directory.EnumerateDirectories(addons) : [];
+        foreach (string folder in directories.Prepend(project.Root))
+        {
+            var library = NativeLibrary.FromDirectory(folder, folder != project.Root);
+            if (sources.Any(source => FilePathComparer.Equals(source.Manifest, library.Manifest)) || !File.Exists(library.Manifest))
+            {
+                continue;
+            }
+            var lines = File.ReadAllLines(library.Manifest);
+            if (IsGenerated(lines.FirstOrDefault()) && lines.Contains($"entry_symbol = \"{library.Symbol}\"") &&
+                lines.Any(line => line.StartsWith(ModulesPrefix, StringComparison.Ordinal)) &&
+                LibraryTargets(lines).Any(target => WasDeployed(project, library, target)))
+            {
+                result.Add(library);
+            }
+        }
+        return result;
+    }
+
+    private static bool WasDeployed(GodotProject project, NativeLibrary library, BuildTarget target)
+    {
+        string record = BuildPaths.DeploymentOwner(project, target);
+        return File.Exists(record) && File.ReadLines(record).Skip(1)
+            .Contains(Path.GetRelativePath(project.Root, library.Manifest), FilePathComparer);
+    }
+
     private const string ModulesPrefix = "; AZGodotBuildTool source modules: ";
 
     private static string[] ModuleKeys(GodotProject project, IEnumerable<NativeModule> modules) =>
@@ -49,6 +81,22 @@ internal static class ExtensionManifest
         throw new InvalidOperationException($"Missing source list in descriptor '{manifest}'.");
     }
 
+    // Earlier versions deployed the main descriptor inside Binaries and addon
+    // binaries inside bin. Recognize only the generated layout and entry symbol.
+    private static bool IsLegacy(NativeLibrary library, string[] lines)
+    {
+        if (!IsGenerated(lines.FirstOrDefault()) || !lines.Contains($"entry_symbol = \"{library.Symbol}\"") ||
+            lines.Any(line => line.StartsWith(ModulesPrefix, StringComparison.Ordinal)))
+        {
+            return false;
+        }
+        var targets = LibraryTargets(lines).ToList();
+        return targets.Count > 0 && targets.All(target => target.Type == TargetType.Game &&
+            (library.IsAddon
+                ? lines.Contains(LibraryMapping(library, target, "bin")) || lines.Contains(LibraryMapping(library, target, "bin/" + target.Key))
+                : lines.Contains(LibraryMapping(library, target, NativeLibrary.BinaryFolder(target).Split('/')[1]))));
+    }
+
     public static List<NativeLibrary> FindLayoutConflicts(GodotProject project, List<NativeLibrary> libraries,
         NativeBuildPlan plan)
     {
@@ -70,8 +118,11 @@ internal static class ExtensionManifest
         foreach (var library in libraries.Where(library => File.Exists(library.Manifest)))
         {
             string[] previous = File.ReadAllLines(library.Manifest);
-            string[] members = InstalledModules(previous, library.Manifest);
-            if (active.TryGetValue(library, out var next) && members.SequenceEqual(next))
+            string[] members = library.IsAddon && IsLegacy(library, previous) ? [] : InstalledModules(previous, library.Manifest);
+            var installed = LibraryTargets(previous).ToList();
+            bool sameMode = installed.Count > 0 && installed.All(old => old.Type == target.Type &&
+                (old.Type != TargetType.Editor || old.Configuration == target.Configuration));
+            if (sameMode && active.TryGetValue(library, out var next) && members.SequenceEqual(next))
             {
                 continue;
             }
@@ -116,14 +167,32 @@ internal static class ExtensionManifest
     }
 
     public static void Deploy(GodotProject project, NativeBuildPlan plan, List<NativeLibrary> conflicts,
-        BuildToolChain.Preparation prepared)
+        BuildToolChain.Preparation? prepared, Action? export = null)
     {
         var target = plan.Target;
         // The native build may take time. Recheck ownership before replacing any descriptors.
         CheckDestinations(plan.Products.Select(product => product.Owner).Concat(conflicts).Distinct().ToList());
         var changes = new DeploymentFiles();
-        var artifacts = prepared.Artifacts ?? throw new InvalidOperationException("Missing build artifacts.");
-        changes.Write(BuildPaths.DeploymentOwner(project, target), [Path.GetFileName(prepared.BuildDirectory!)]);
+        bool restoreEditor = export != null && conflicts.Any(library =>
+            LibraryTargets(File.ReadAllLines(library.Manifest)).Any(old => old.Type == TargetType.Editor));
+        foreach (var library in plan.StandaloneProducts.Keys.Concat(conflicts).Distinct().Where(library => !library.IsAddon))
+        {
+            string old = Path.Combine(library.Destination, "Binaries", library.Name + ".gdextension");
+            if (File.Exists(old) && IsLegacy(library, File.ReadAllLines(old)))
+            {
+                changes.Delete(old);
+            }
+        }
+        if (prepared?.BuildDirectory != null)
+        {
+            // The first line remains the toolchain key used by scoped clean.
+            var manifests = plan.Deployment.Select(product => Path.GetRelativePath(project.Root, product.Owner.Manifest));
+            changes.Write(BuildPaths.DeploymentOwner(project, target), manifests.Prepend(Path.GetFileName(prepared.BuildDirectory)));
+        }
+        else
+        {
+            changes.Delete(BuildPaths.DeploymentOwner(project, target));
+        }
         var runtimeFiles = new Dictionary<NativeProduct, Dictionary<string, string>>();
         foreach (var product in plan.Products)
         {
@@ -131,7 +200,7 @@ internal static class ExtensionManifest
             runtimeFiles.Add(product, files);
             string binary = BuildPaths.StagedBinary(project, product, target);
             string stage = Path.GetDirectoryName(binary)!;
-            changes.Copy(artifacts[product], binary);
+            changes.Copy(prepared!.Artifacts![product], binary);
             string manifest = Path.Combine(stage, product.Owner.Name + ".gdextension");
             var lines = EmptyDescriptor(product.Owner.Symbol, $"compatibility_minimum = \"{project.ApiVersion}\"");
             SetMapping(lines, "[libraries]", target.Feature, $"\"./{product.Owner.BinaryName(target)}\"");
@@ -153,7 +222,7 @@ internal static class ExtensionManifest
             CheckInstalledPaths(project, library, target, runtimeFiles[product].Keys);
             string binaryFolder = NativeLibrary.BinaryFolder(target);
             string folder = Path.Combine(library.Destination, binaryFolder);
-            changes.Copy(artifacts[product], Path.Combine(folder, library.BinaryName(target)));
+            changes.Copy(prepared!.Artifacts![product], Path.Combine(folder, library.BinaryName(target)));
             string[] previous = File.Exists(library.Manifest) ? File.ReadAllLines(library.Manifest) : [];
             string minimum = $"compatibility_minimum = \"{project.ApiVersion}\"";
             bool reset = conflicts.Contains(library);
@@ -177,11 +246,17 @@ internal static class ExtensionManifest
                 QueuePackageClean(changes, directory);
             }
         }
-        changes.Apply(project);
+        changes.Apply(project, restoreEditor ? export : null);
+        if (restoreEditor)
+        {
+            Console.WriteLine("Restored Editor deployment.");
+            return;
+        }
         foreach (var product in plan.Deployment)
         {
             Console.WriteLine($"Ready: {Path.GetRelativePath(project.Root, product.Owner.Manifest)}");
         }
+        export?.Invoke();
     }
 
     private static Dictionary<string, string> RuntimeFiles(NativeProduct product, NativeBuildPlan plan)
@@ -228,12 +303,22 @@ internal static class ExtensionManifest
                 continue;
             }
             string[] tags = line[..equals].Split('.');
-            if (tags is [var platform, "debug" or "release", var arch] &&
+            if (tags is [var platform, "debug" or "release" or "editor", var arch] &&
                 DesktopPlatform.TryParse(platform, out var os) &&
                 Architecture.TryParse(arch, out var architecture) &&
                 BuildPlatform.Get(os).Architectures.Contains(architecture))
             {
-                yield return new BuildTarget(os, architecture, tags[1] == "debug" ? "Debug" : "Release");
+                if (tags[1] == "editor")
+                {
+                    var variants = BuildTarget.Configurations.Select(config =>
+                        new BuildTarget(os, architecture, config) { Type = TargetType.Editor });
+                    yield return variants.FirstOrDefault(t => line.EndsWith(t.Suffix + "\"", StringComparison.Ordinal))
+                        ?? throw new InvalidOperationException($"Invalid generated Editor mapping: {line}");
+                }
+                else
+                {
+                    yield return new BuildTarget(os, architecture, tags[1] == "debug" ? "Debug" : "Release");
+                }
             }
         }
     }

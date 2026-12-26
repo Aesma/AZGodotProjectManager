@@ -9,6 +9,7 @@ internal sealed class NativeBuildPlan
     private readonly Dictionary<NativeProduct, LinkEnvironment> linkEnvironments = [];
     private readonly Dictionary<NativeModule, string?> registrationSources = [];
 
+    public IReadOnlySet<string> EditorInputs { get; }
     public TargetRules TargetRules { get; }
     public BuildTarget Target => TargetRules.Target;
     public List<NativeProduct> Products { get; } = [];
@@ -25,6 +26,23 @@ internal sealed class NativeBuildPlan
         this.rules = rules;
         modules = libraries.SelectMany(library => library.Modules).ToDictionary(m => m.Name, StringComparer.OrdinalIgnoreCase);
 
+        var editorInputs = new HashSet<string>(BuildHostPlatform.Current.PathComparer);
+        foreach (var (module, rule) in rules)
+        {
+            if (IsActive(module) && rule.PrivateDefinitions.Any(d => d.Split('=')[0].Trim() == "AZ_WITH_EDITOR"))
+            {
+                throw new InvalidOperationException($"{module.RulesFile}: AZ_WITH_EDITOR is set by the build target.");
+            }
+            if (rule.Type == ModuleType.Editor)
+            {
+                editorInputs.Add(module.Root);
+            }
+            foreach (string input in rule.EditorOnlyFiles)
+            {
+                editorInputs.Add(Path.TrimEndingDirectorySeparator(module.ResolvePath(input, target)));
+            }
+        }
+        EditorInputs = editorInputs;
         StandaloneProducts = CreateProducts(libraries);
         GlobalCompileEnvironment = CreateGlobalCompileEnvironment();
         GlobalLinkEnvironment = CreateGlobalLinkEnvironment();
@@ -36,23 +54,54 @@ internal sealed class NativeBuildPlan
             foreach (var module in product.Modules)
             {
                 var environment = module.CreateCompileEnvironment(productEnvironment, rules[module], this);
+                if (rules[module].Type == ModuleType.Runtime)
+                {
+                    foreach (string path in environment.IncludeDirectories)
+                    {
+                        CheckRuntimeInput(module, path);
+                    }
+                }
                 compileEnvironments.Add((product, module), environment);
             }
             linkEnvironments.Add(product, product.CreateLinkEnvironment(GlobalLinkEnvironment, this));
         }
     }
 
-    public static NativeBuildPlan Create(GodotProject project, List<NativeLibrary> libraries, BuildTarget target) =>
-        new(target, ModuleRulesLoader.Load(project, libraries, target), libraries);
+    public static NativeBuildPlan Create(ModuleRulesLoader loader, List<NativeLibrary> libraries, BuildTarget target) =>
+        new(target, loader.Load(target), libraries);
 
     private CppCompileEnvironment CreateGlobalCompileEnvironment() => new()
     {
-        CppStandard = CppCompileEnvironment.ValidateStandard(TargetRules.CppStandard, $"Target {Target.Feature}")
+        CppStandard = CppCompileEnvironment.ValidateStandard(TargetRules.CppStandard, $"Target {Target.Feature}"),
+        Definitions = { Target.Type == TargetType.Editor ? "AZ_WITH_EDITOR=1" : "AZ_WITH_EDITOR=0" }
     };
 
     private static LinkEnvironment CreateGlobalLinkEnvironment() => new();
 
     public ModuleRules GetRules(NativeModule module) => rules[module];
+    public bool IsActive(NativeModule module) => Target.Type == TargetType.Editor || rules[module].Type == ModuleType.Runtime;
+
+    public bool IsEditorInput(string path)
+    {
+        // Match path components, so GameplayEditor2 is not mistaken for GameplayEditor.
+        for (string? parent = path; parent != null; parent = Path.GetDirectoryName(parent))
+        {
+            if (EditorInputs.Contains(parent) || BuildPaths.IsEditorDirectory(parent))
+            {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    public void CheckRuntimeInput(NativeModule module, string path)
+    {
+        if (rules[module].Type == ModuleType.Runtime && IsEditorInput(path))
+        {
+            throw new InvalidOperationException($"{module.RulesFile}: Runtime module '{module.Name}' uses Editor-only input '{path}'.");
+        }
+    }
+
     // The product entry owns register_types.cpp. Shared modules have one entry per consuming binary.
     public CppCompileEnvironment GetCompileEnvironment(NativeProduct product, NativeModule? module = null) =>
         compileEnvironments[(product, module)];
@@ -66,21 +115,31 @@ internal sealed class NativeBuildPlan
         {
             throw new InvalidOperationException($"{requester.RulesFile}: unknown module '{name}'.");
         }
+        if (rules[requester].Type == ModuleType.Runtime && rules[dependency].Type == ModuleType.Editor)
+        {
+            throw new InvalidOperationException($"{requester.RulesFile}: invalid module dependency: " +
+                $"{requester.Name} (Runtime) -> {dependency.Name} (Editor).");
+        }
         return dependency;
     }
 
     private IReadOnlyDictionary<NativeLibrary, NativeProduct> CreateProducts(List<NativeLibrary> libraries)
     {
-        var dependencies = modules.Values.ToDictionary(module => module, module => rules[module].PublicDependencies
+        var dependencies = modules.Values.Where(IsActive).ToDictionary(module => module, module => rules[module].PublicDependencies
             .Concat(rules[module].PrivateDependencies).Select(name => ResolveDependency(module, name)).ToHashSet());
         CheckForCycles(dependencies);
-        var closures = modules.Values.ToDictionary(module => module, module => Reachable(module, dependencies));
+        var closures = dependencies.Keys.ToDictionary(module => module, module => Reachable(module, dependencies));
 
-        // Standalone packages follow outgoing dependencies only, starting from every module of the owner.
+        // Keep the original library identity across configurations, but use only active roots.
         var standalone = new Dictionary<NativeLibrary, NativeProduct>();
         foreach (var library in libraries)
         {
-            var required = library.Modules.SelectMany(module => closures[module]).Distinct();
+            var roots = library.Modules.Where(IsActive).ToArray();
+            if (roots.Length == 0)
+            {
+                continue;
+            }
+            var required = roots.SelectMany(module => closures[module]).Distinct();
             var product = new NativeProduct(library, StandaloneName(library, libraries), Ordered(required));
             Products.Add(product);
             standalone.Add(library, product);

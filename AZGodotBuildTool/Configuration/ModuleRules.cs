@@ -1,10 +1,25 @@
 namespace AZGodotBuildTool;
 
+public enum ModuleType
+{
+    Runtime,
+    Editor
+}
+
 public class ModuleRules
 {
+    // These declarations must be available before Configure, including on a Game build.
+    public virtual ModuleType Type => ModuleType.Runtime;
+    // Module-relative or absolute file/directory paths for exclusive resources outside the module.
+    public virtual IReadOnlyList<string> EditorOnlyFiles => [];
+    public List<string> EditorPlugins { get; } = [];
     public string ProjectDirectory { get; internal set; } = "";
     public string ModuleDirectory { get; internal set; } = "";
-    public BuildTarget Target { get; internal set; } = null!;
+    public BuildTarget Target
+    {
+        get => field ?? throw new InvalidOperationException($"'{ModuleDirectory}': module type must be independent of Target.");
+        internal set;
+    } = null!;
     // Null inherits the target setting. An explicit Default always requests the project default.
     public CppStandardVersion? CppStandard { get; set; }
     public List<string> PrivateDependencies { get; } = [];

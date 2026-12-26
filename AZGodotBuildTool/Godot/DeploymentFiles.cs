@@ -22,11 +22,44 @@ internal sealed class DeploymentFiles
 
     public void Delete(string path) => files.TryAdd(Path.GetFullPath(path), new());
 
-    public void Apply(GodotProject project)
+    // Refresh only entries for descriptors managed by this transaction. Godot loads this
+    // cache before its editor filesystem scan, including during headless export.
+    private void UpdateExtensionList(GodotProject project)
     {
+        string cache = Path.Combine(project.Root, ".godot", "extension_list.cfg");
+        var entries = File.Exists(cache) ? File.ReadAllLines(cache).ToList() : [];
+        bool changed = false;
+        foreach (var (path, change) in files)
+        {
+            if (!path.EndsWith(".gdextension", StringComparison.OrdinalIgnoreCase) ||
+                Path.GetRelativePath(project.Root, path).StartsWith(".build" + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+            {
+                continue;
+            }
+            var resource = "res://" + Path.GetRelativePath(project.Root, path).Replace('\\', '/');
+            if (change.Text == null)
+            {
+                changed |= entries.RemoveAll(line => line.Trim() == resource) != 0;
+            }
+            else if (!entries.Contains(resource))
+            {
+                entries.Add(resource);
+                changed = true;
+            }
+        }
+        if (changed)
+        {
+            Write(cache, entries);
+        }
+    }
+
+    public void Apply(GodotProject project, Action? temporaryActivation = null)
+    {
+        UpdateExtensionList(project);
         var backups = new Dictionary<string, string?>(BuildHostPlatform.Current.PathComparer);
         string folder = Path.Combine(project.BuildDirectory, "deploy-" + Guid.NewGuid().ToString("N"));
-        bool keepBackups = false;
+        bool installed = false;
+        Exception? failure = null;
         try
         {
             // An old deployed dependency can also be an input to a new product.
@@ -64,27 +97,49 @@ internal sealed class DeploymentFiles
                 }
                 backups.Add(path, backup);
             }
+            installed = true;
+            temporaryActivation?.Invoke();
         }
-        catch
+        catch (Exception error)
         {
-            keepBackups = true;
-            foreach (var (path, backup) in backups.Reverse())
-            {
-                if (backup is null)
-                {
-                    File.Delete(path);
-                }
-                else
-                {
-                    InstallBinary(backup, path);
-                }
-            }
-            keepBackups = false;
+            failure = error;
             throw;
         }
         finally
         {
-            if (!keepBackups && Directory.Exists(folder))
+            if (!installed || temporaryActivation != null)
+            {
+                // On a failed installation roll back everything. After a temporary Game
+                // activation restore the editor, keeping the successfully built stage.
+                var errors = new List<string>();
+                foreach (var (path, backup) in backups.Reverse())
+                {
+                    if (installed && Path.GetRelativePath(project.Root, path).StartsWith(".build" + Path.DirectorySeparatorChar, StringComparison.Ordinal))
+                    {
+                        continue;
+                    }
+                    try
+                    {
+                        if (backup is null)
+                        {
+                            File.Delete(path);
+                        }
+                        else
+                        {
+                            InstallBinary(backup, path);
+                        }
+                    }
+                    catch (Exception error) when (error is IOException or UnauthorizedAccessException)
+                    {
+                        errors.Add($"{path}: {error.Message}");
+                    }
+                }
+                if (errors.Count != 0)
+                {
+                    throw new InvalidOperationException($"{failure?.Message} Deployment restore failed ({folder}): {string.Join(" | ", errors)}", failure);
+                }
+            }
+            if (Directory.Exists(folder))
             {
                 Directory.Delete(folder, true);
             }

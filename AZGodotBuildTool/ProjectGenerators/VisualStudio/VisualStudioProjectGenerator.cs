@@ -27,19 +27,21 @@ internal sealed class VisualStudioProjectGenerator : ProjectGenerator
         var (platform, majorVersion) = VisualStudioPlatformAdapter.SolutionSettings(target, settings.Values);
         var name = Path.GetFileName(project.Root);
         var solution = Path.Combine(project.Root, name + ".AZGodotBuildTool.sln");
-        var folder = BuildPaths.IdeDirectory(project);
+        var folder = BuildPaths.VisualStudioDirectory(project, target);
         // An empty project can generate its solution before the first source file exists.
         var projects = libraries.Count > 0 ? libraries : [NativeLibrary.FromDirectory(project.Root, false)];
         var names = projects.ToDictionary(library => library, library => libraries.Count == 0
             ? library.Name : settings[Configurations[0]].Projects[library].TargetName);
-        var files = new Dictionary<string, string> { [solution] = Solution(projects, names, platform, majorVersion) };
+        var files = new Dictionary<string, string> { [solution] = Solution(projects, names, platform, majorVersion, Path.GetRelativePath(project.Root, folder)) };
         var command = BuildToolCommand.Resolve(project, target);
         foreach (var library in projects)
         {
             var path = Path.Combine(folder, ProjectFileName(library));
             var directory = Path.GetDirectoryName(path)!;
             var items = new List<(string Kind, string Path, NativeModule Module)>();
-            foreach (var module in library.Modules)
+            var modules = settings.Count == 0 ? library.Modules.AsEnumerable() :
+                settings[Configurations[0]].Projects[library].Modules.Keys;
+            foreach (var module in modules)
             {
                 items.AddRange(module.Headers.Select(f => ("ClInclude", f, module)));
                 items.AddRange(module.Sources.Select(f => ("ClCompile", f, module)));
@@ -211,7 +213,7 @@ internal sealed class VisualStudioProjectGenerator : ProjectGenerator
     }
 
     private string Solution(IReadOnlyList<NativeLibrary> projects, Dictionary<NativeLibrary, string> names,
-        string platform, int? majorVersion)
+        string platform, int? majorVersion, string projectFolder)
     {
         var text = new StringBuilder();
         text.AppendLine("Microsoft Visual Studio Solution File, Format Version 12.00");
@@ -229,7 +231,7 @@ internal sealed class VisualStudioProjectGenerator : ProjectGenerator
         }
         foreach (var library in projects)
         {
-            text.AppendLine($"Project(\"{CppProjectType}\") = \"{library.Name}\", \".build\\ide\\{ProjectFileName(library)}\", \"{Id(names[library])}\"");
+            text.AppendLine($"Project(\"{CppProjectType}\") = \"{library.Name}\", \"{projectFolder}\\{ProjectFileName(library)}\", \"{Id(names[library])}\"");
             text.AppendLine("EndProject");
         }
         text.AppendLine("Global");

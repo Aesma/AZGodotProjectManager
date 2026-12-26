@@ -4,20 +4,54 @@ using System.Xml.Linq;
 
 namespace AZGodotBuildTool;
 
-internal static class ModuleRulesLoader
+internal sealed class ModuleRulesLoader(GodotProject project, IReadOnlyList<NativeLibrary> libraries)
 {
-    public static IReadOnlyDictionary<NativeModule, ModuleRules> Load(
-        GodotProject project, IReadOnlyList<NativeLibrary> libraries, BuildTarget target)
+    // Determine whether a native toolchain is needed before probing the compiler.
+    // Reuse those unconfigured instances for the first plan only.
+    private Dictionary<NativeModule, ModuleRules>? pending;
+
+    public bool HasActiveModules(TargetType type) =>
+        (pending ??= ReadRules()).Values.Any(rule => type == TargetType.Editor || rule.Type == ModuleType.Runtime);
+
+    public IReadOnlyDictionary<NativeModule, ModuleRules> Load(BuildTarget target)
+    {
+        var result = pending ?? ReadRules();
+        pending = null;
+        foreach (var (module, rules) in result)
+        {
+            var typeBeforeConfiguration = rules.Type;
+            if (typeBeforeConfiguration is not (ModuleType.Runtime or ModuleType.Editor))
+            {
+                throw new InvalidOperationException($"{module.RulesFile}: invalid module type.");
+            }
+            rules.Target = target;
+            if (typeBeforeConfiguration == ModuleType.Runtime || target.Type == TargetType.Editor)
+            {
+                rules.Configure();
+            }
+            if (rules.Type != typeBeforeConfiguration)
+            {
+                throw new InvalidOperationException($"{module.RulesFile}: module type must not depend on the build target.");
+            }
+            if (rules.Type == ModuleType.Runtime && rules.EditorPlugins.Count != 0)
+            {
+                throw new InvalidOperationException($"{module.RulesFile}: only Editor modules may declare EditorPlugins.");
+            }
+        }
+        return result;
+    }
+
+    private Dictionary<NativeModule, ModuleRules> ReadRules()
     {
         var rules = new Dictionary<NativeModule, ModuleRules>();
         foreach (var library in libraries)
         {
-            ConfigureRules(project, library, target, NativeBuildPlan.StandaloneName(library, libraries), rules);
+            ReadRules(project, library, NativeBuildPlan.StandaloneName(library, libraries), rules);
         }
         return rules;
     }
 
-    private static void ConfigureRules(GodotProject project, NativeLibrary library, BuildTarget target,
+    private static void ReadRules(GodotProject project, NativeLibrary library,
         string targetName, Dictionary<NativeModule, ModuleRules> rulesByModule)
     {
         var ruleModules = library.Modules.Where(m => File.Exists(m.RulesFile)).ToArray();
@@ -42,8 +76,6 @@ internal static class ModuleRulesLoader
             }
             rules.ProjectDirectory = project.Root;
             rules.ModuleDirectory = module.Root;
-            rules.Target = target;
-            rules.Configure();
             rulesByModule.Add(module, rules);
         }
     }

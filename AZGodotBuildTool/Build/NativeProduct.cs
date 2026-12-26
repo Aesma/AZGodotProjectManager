@@ -22,6 +22,7 @@ internal sealed record NativeProduct(NativeLibrary Owner, string TargetName, Nat
             foreach (string path in rules.PrivateLibraries)
             {
                 string file = module.ResolvePath(path, plan.Target);
+                plan.CheckRuntimeInput(module, file);
                 if (files.Add(file))
                 {
                     environment.LibraryFiles.Add(file);
@@ -30,6 +31,7 @@ internal sealed record NativeProduct(NativeLibrary Owner, string TargetName, Nat
             foreach (string path in rules.RuntimeDependencies)
             {
                 string file = module.ResolvePath(path, plan.Target);
+                plan.CheckRuntimeInput(module, file);
                 if (runtime.Add(file))
                 {
                     environment.RuntimeDependencies.Add(file);
@@ -37,6 +39,10 @@ internal sealed record NativeProduct(NativeLibrary Owner, string TargetName, Nat
             }
             foreach (string system in rules.SystemLibraries)
             {
+                if (system.Contains('/') || system.Contains('\\'))
+                {
+                    plan.CheckRuntimeInput(module, module.ResolvePath(system, plan.Target));
+                }
                 if (systems.Add(system))
                 {
                     environment.SystemLibraries.Add(system);

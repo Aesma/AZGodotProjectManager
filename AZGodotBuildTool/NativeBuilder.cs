@@ -4,14 +4,16 @@ internal sealed class NativeBuilder
 {
     private readonly BuildToolChain toolChain;
     private readonly List<NativeLibrary> libraries;
+    private readonly ModuleRulesLoader rules;
     private readonly bool exportBackend;
     private readonly List<ProjectGenerator> generators = [];
     private BuildTarget Target => toolChain.Target;
 
-    public NativeBuilder(BuildToolChain toolChain, IReadOnlySet<ProjectFileFormat> formats, List<NativeLibrary> libraries)
+    public NativeBuilder(BuildToolChain toolChain, IReadOnlySet<ProjectFileFormat> formats, List<NativeLibrary> libraries, ModuleRulesLoader rules)
     {
         this.toolChain = toolChain;
         this.libraries = libraries;
+        this.rules = rules;
         foreach (var format in formats)
         {
             if (format.Name == toolChain.BackendName)
@@ -33,8 +35,8 @@ internal sealed class NativeBuilder
         var requested = generators.Where(g => g.RequiresCompilationModel && libraries.Count > 0)
             .SelectMany(g => g.Configurations).Distinct(StringComparer.Ordinal).ToArray();
         var configurations = exportBackend ? requested.Union([Target.Configuration], StringComparer.Ordinal) : requested;
-        var sdk = GodotCppSDK.Resolve(project, validate: !Target.ExportOnly && libraries.Count > 0 &&
-            (requested.Length != 0 || exportBackend));
+        GodotCppSDK? sdk = null;
+        IReadOnlyList<NativeLibrary> activeLibraries = libraries;
         ExtensionManifest.CheckDestinations(libraries);
 
         var settings = new Dictionary<string, IdeBuildSettings>();
@@ -44,8 +46,14 @@ internal sealed class NativeBuilder
         {
             var variant = Target with { Configuration = config };
             var chain = variant == Target ? toolChain : BuildPlatform.Get(variant.Platform).CreateToolChain(variant);
-            var plan = CreatePlan(project, libraries, variant);
-            bool requireModel = requested.Contains(config, StringComparer.Ordinal);
+            var plan = CreatePlan(project, variant);
+            activeLibraries = plan.StandaloneProducts.Keys.ToArray();
+            bool requireModel = activeLibraries.Count > 0 && requested.Contains(config, StringComparer.Ordinal);
+            if (activeLibraries.Count == 0 && !exportBackend)
+            {
+                continue;
+            }
+            sdk ??= GodotCppSDK.Resolve(project, validate: !Target.ExportOnly && activeLibraries.Count > 0);
             var prepared = chain.Prepare(project, plan, sdk, generateBindings: true, requireModel);
             if (requireModel)
             {
@@ -56,7 +64,7 @@ internal sealed class NativeBuilder
             if (exportBackend && config == Target.Configuration)
             {
                 Console.WriteLine($"{chain.BackendName} project: {prepared.ProjectFile}");
-                if (Target.ExportOnly && libraries.Count > 0)
+                if (Target.ExportOnly && activeLibraries.Count > 0)
                 {
                     Console.WriteLine($"Configure on {Target.Key} to resolve the toolchain.");
                 }
@@ -70,9 +78,9 @@ internal sealed class NativeBuilder
         {
             var selected = settings.Where(pair => generator.RequiresCompilationModel && generator.Configurations.Contains(pair.Key))
                 .ToDictionary().AsReadOnly();
-            generator.Generate(project, Target, libraries, selected);
+            generator.Generate(project, Target, activeLibraries, selected);
         }
-        if (libraries.Count == 0)
+        if (activeLibraries.Count == 0)
         {
             Console.WriteLine("No native modules found.");
         }
@@ -87,44 +95,46 @@ internal sealed class NativeBuilder
         {
             ExtensionManifest.Clean(project, Target);
         }
-        Console.WriteLine($"Cleaned {Target.Key} {Target.Configuration}.");
+        Console.WriteLine($"Cleaned {Target.Key} {Target.Type} {Target.Configuration}.");
     }
 
-    private void BuildCore(GodotProject project, bool rebuild)
+    internal void BuildCore(GodotProject project, bool rebuild, Action<NativeBuildPlan, BuildToolChain.Preparation?>? export = null)
     {
-        if (libraries.Count == 0)
+        var managed = ExtensionManifest.DeploymentLibraries(project, libraries);
+        ExtensionManifest.CheckDestinations(managed);
+        var plan = CreatePlan(project, Target);
+        var conflicts = ExtensionManifest.FindLayoutConflicts(project, managed, plan);
+        BuildToolChain.Preparation? prepared = null;
+        if (plan.Products.Count > 0)
         {
-            int prebuilt = PrebuiltAddonValidator.Validate(project, libraries, Target);
-            if (rebuild)
-            {
-                Clean(project);
-            }
-            Console.WriteLine(prebuilt == 0
-                ? "No native modules found."
-                : $"Prebuilt extensions ready: {prebuilt} ({Target.Feature}).");
-            return;
+            var sdk = GodotCppSDK.Resolve(project, validate: true);
+            prepared = toolChain.Prepare(project, plan, sdk, generateBindings: false);
         }
-
-        var sdk = GodotCppSDK.Resolve(project, validate: true);
-        ExtensionManifest.CheckDestinations(libraries);
-        var plan = CreatePlan(project, libraries, Target);
-        var conflicts = ExtensionManifest.FindLayoutConflicts(project, libraries, plan);
-        var prepared = toolChain.Prepare(project, plan, sdk, generateBindings: false);
-        PrebuiltAddonValidator.Validate(project, libraries, Target, prepared.SdkSettings);
+        int prebuilt = PrebuiltAddonValidator.Validate(project, managed, Target, prepared?.SdkSettings);
         if (rebuild)
         {
             toolChain.Clean(project);
         }
-        toolChain.Build(project, prepared);
-        ExtensionManifest.Deploy(project, plan, conflicts, prepared);
+        if (prepared != null)
+        {
+            toolChain.Build(project, prepared);
+        }
+        else
+        {
+            Console.WriteLine(prebuilt == 0
+                ? "No native modules found."
+                : $"Prebuilt extensions ready: {prebuilt} ({Target.Feature}).");
+        }
+        ExtensionManifest.Deploy(project, plan, conflicts, prepared,
+            export == null ? null : () => export(plan, prepared));
     }
 
-    private static NativeBuildPlan CreatePlan(GodotProject project, List<NativeLibrary> libraries, BuildTarget target)
+    private NativeBuildPlan CreatePlan(GodotProject project, BuildTarget target)
     {
-        var plan = NativeBuildPlan.Create(project, libraries, target);
-        if (libraries.Count != 0)
+        var plan = NativeBuildPlan.Create(rules, libraries, target);
+        if (plan.Products.Count != 0)
         {
-            RegistrationGenerator.Generate(project, libraries, plan);
+            RegistrationGenerator.Generate(project, plan);
         }
         return plan;
     }

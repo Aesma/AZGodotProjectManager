@@ -17,7 +17,7 @@ internal sealed class CMakeCache
     {
         string key = Hash(new
         {
-            target.PlatformName, target.Configuration, target.Request,
+            target.PlatformName, target.Type, target.Configuration, target.Request,
             Architecture = target.Request.ExplicitArchitecture ? target.Architecture.Name : null,
             EnvironmentToolchain = target.Request.ToolchainFile == null ? Environment.GetEnvironmentVariable("CMAKE_TOOLCHAIN_FILE") : null,
             EnvironmentGenerator = target.Request.Generator == null ? Environment.GetEnvironmentVariable("CMAKE_GENERATOR") : null,
@@ -58,7 +58,7 @@ internal sealed class CMakeCache
         return Hash(new
         {
             Compiler = string.IsNullOrWhiteSpace(compiler) ? null : CMakeExecutor.FindOnPath(compiler),
-            target.Key, target.Configuration, project.ApiVersion, project.GodotCppSourceDir, target.Request, arguments,
+            target.Key, target.Type, target.Configuration, project.ApiVersion, project.GodotCppSourceDir, target.Request, arguments,
             CMake = CMakeExecutor.Executable,
             CMakeWriteTime = File.GetLastWriteTimeUtc(CMakeExecutor.Executable),
             Environment = variables.Select(Environment.GetEnvironmentVariable).ToArray(),

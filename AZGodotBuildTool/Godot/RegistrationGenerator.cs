@@ -20,30 +20,31 @@ internal static class RegistrationGenerator
         @"(?m)^[ \t]*\#(?<directive>(?:\\\r?\n|[^\r\n])*)|" +
         @"\bnamespace\s*(?<namespace>" + TypeName + @")?\s*\{|" +
         @"\bGDCLASS\b|[{}]");
+    private static readonly Regex IncludePath = new("""\G[ \t]*\#[ \t]*include[ \t]*["<](?<path>[^">\r\n]+)[">]""");
     private static readonly Regex Arguments = new(
         @"\G\s*\(\s*(?<name>" + Identifier + @")\s*,\s*(?:::)?(?<parent>" + TypeName + @")\s*\)");
 
-    public static void Generate(GodotProject project, List<NativeLibrary> libraries, NativeBuildPlan plan)
+    public static void Generate(GodotProject project, NativeBuildPlan plan)
     {
         var target = plan.Target;
         var all = new Dictionary<string, RegisteredClass>(StringComparer.Ordinal);
-        foreach (var library in libraries)
+        foreach (var (library, standalone) in plan.StandaloneProducts)
         {
-            foreach (var module in library.Modules)
+            foreach (var module in library.Modules.Where(plan.IsActive))
             {
-                var localClass = module.Sources.SelectMany(source => ReadClasses(module, source)).FirstOrDefault();
+                var localClass = module.Sources.SelectMany(source => ReadClasses(plan, standalone, module, source)).FirstOrDefault();
                 if (localClass is not null)
                 {
                     throw new InvalidOperationException(
                         $"{localClass.Location}: declare '{localClass.Name}' in a module header so it can be registered.");
                 }
             }
-            foreach (var module in library.Modules)
+            foreach (var module in library.Modules.Where(plan.IsActive))
             {
                 var owned = new List<RegisteredClass>();
                 foreach (var header in module.Headers)
                 {
-                    foreach (var type in ReadClasses(module, header))
+                    foreach (var type in ReadClasses(plan, standalone, module, header))
                     {
                         owned.Add(type);
                         if (!all.TryAdd(type.Name, type))
@@ -53,7 +54,15 @@ internal static class RegistrationGenerator
                         }
                     }
                 }
-                plan.SetRegistrationSource(module, WriteModuleRegistration(project, target, module, owned));
+                var plugins = plan.GetRules(module).EditorPlugins.ToHashSet(StringComparer.Ordinal);
+                foreach (var plugin in plugins)
+                {
+                    if (!owned.Any(type => type.Name == plugin))
+                    {
+                        throw new InvalidOperationException($"{module.RulesFile}: editor plugin '{plugin}' must be a GDCLASS in this module.");
+                    }
+                }
+                plan.SetRegistrationSource(module, WriteModuleRegistration(project, target, module, owned, plugins));
             }
         }
 
@@ -75,6 +84,10 @@ internal static class RegistrationGenerator
                 }
                 if (all.TryGetValue(type.Parent, out var parent))
                 {
+                    if (plan.GetRules(type.Module).Type == ModuleType.Runtime && plan.GetRules(parent.Module).Type == ModuleType.Editor)
+                    {
+                        throw new InvalidOperationException($"{type.Location}: Runtime class '{type.Name}' cannot inherit Editor class '{type.Parent}'.");
+                    }
                     if (!modules.Contains(parent.Module))
                     {
                         throw new InvalidOperationException(
@@ -91,14 +104,17 @@ internal static class RegistrationGenerator
             {
                 Visit(type);
             }
-            WriteRegistration(project, target, product, ordered);
+            WriteRegistration(project, plan, product, ordered);
         }
     }
 
-    private static IEnumerable<RegisteredClass> ReadClasses(NativeModule module, string path)
+    private static IEnumerable<RegisteredClass> ReadClasses(NativeBuildPlan plan, NativeProduct standalone,
+        NativeModule module, string path)
     {
+        plan.CheckRuntimeInput(module, path);
         var text = File.ReadAllText(path);
-        if (!text.Contains("GDCLASS", StringComparison.Ordinal))
+        bool checkIncludes = plan.GetRules(module).Type == ModuleType.Runtime && plan.EditorInputs.Count > 0;
+        if (!text.Contains("GDCLASS", StringComparison.Ordinal) && !checkIncludes)
         {
             yield break;
         }
@@ -111,6 +127,26 @@ internal static class RegistrationGenerator
             if (token.Groups["directive"].Success)
             {
                 string directive = token.Groups["directive"].Value.Trim();
+                if (checkIncludes && directive.StartsWith("include", StringComparison.Ordinal) &&
+                    IncludePath.Match(text, token.Index) is { Success: true } include)
+                {
+                    // A relative include can bypass both module dependencies and PrivateIncludePaths.
+                    string name = include.Groups["path"].Value;
+                    var paths = plan.GetCompileEnvironment(standalone, module).IncludeDirectories;
+                    foreach (string root in paths.Prepend(Path.GetDirectoryName(path)!))
+                    {
+                        if (!Path.IsPathFullyQualified(root))
+                        {
+                            continue; // Foreign SDK include path during a cross-platform export.
+                        }
+                        string file = Path.GetFullPath(name, root);
+                        if (File.Exists(file))
+                        {
+                            plan.CheckRuntimeInput(module, file);
+                            break;
+                        }
+                    }
+                }
                 if (Regex.IsMatch(directive, @"^if(?:def|ndef)?\b"))
                 {
                     conditions.Push(guard.Success && token.Index < guard.Length);
@@ -157,7 +193,8 @@ internal static class RegistrationGenerator
         }
     }
 
-    private static string? WriteModuleRegistration(GodotProject project, BuildTarget target, NativeModule module, List<RegisteredClass> owned)
+    private static string? WriteModuleRegistration(GodotProject project, BuildTarget target, NativeModule module,
+        List<RegisteredClass> owned, HashSet<string> plugins)
     {
         if (owned.Count == 0)
         {
@@ -167,6 +204,12 @@ internal static class RegistrationGenerator
         string folder = Path.Combine(BuildPaths.GeneratedDirectory(project, target), ".modules", module.Name);
         string source = Path.Combine(folder, "classes.cpp");
         var unit = new StringBuilder("#include <godot_cpp/core/class_db.hpp>\n");
+        if (plugins.Count > 0)
+        {
+            unit.AppendLine("#include <godot_cpp/classes/editor_plugin.hpp>");
+            unit.AppendLine("#include <godot_cpp/classes/editor_plugin_registration.hpp>");
+            unit.AppendLine("#include <type_traits>");
+        }
         foreach (var header in owned.Select(c => c.Header).Distinct())
         {
             var include = Path.GetRelativePath(folder, header).Replace('\\', '/');
@@ -175,28 +218,58 @@ internal static class RegistrationGenerator
         foreach (var type in owned)
         {
             unit.AppendLine($"void az_register_{type.Name}() {{ GDREGISTER_CLASS({type.QualifiedName}); }}");
+            if (plugins.Contains(type.Name))
+            {
+                unit.AppendLine($"static_assert(std::is_base_of_v<godot::EditorPlugin, {type.QualifiedName}>);");
+                unit.AppendLine($"void az_enable_{type.Name}() {{ godot::EditorPlugins::add_by_type<{type.QualifiedName}>(); }}");
+            }
         }
         FileUtilities.WriteIfChanged(source, unit.ToString());
         return source;
     }
 
-    private static void WriteRegistration(GodotProject project, BuildTarget target, NativeProduct product, List<RegisteredClass> classes)
+    private static void WriteRegistration(GodotProject project, NativeBuildPlan plan, NativeProduct product, List<RegisteredClass> classes)
     {
+        var target = plan.Target;
+        var editor = classes.Where(type => plan.GetRules(type.Module).Type == ModuleType.Editor).ToList();
+        var plugins = editor.Where(type => plan.GetRules(type.Module).EditorPlugins.Contains(type.Name)).ToList();
         var output = new StringBuilder();
         output.AppendLine("#include <godot_cpp/godot.hpp>");
         output.AppendLine("#include <godot_cpp/core/class_db.hpp>");
+        if (editor.Count > 0)
+        {
+            output.AppendLine("#include <godot_cpp/classes/engine.hpp>");
+        }
         foreach (var type in classes)
         {
             output.AppendLine($"void az_register_{type.Name}();");
         }
+        foreach (var plugin in plugins)
+        {
+            output.AppendLine($"void az_enable_{plugin.Name}();");
+        }
         output.AppendLine("""
 
             static void initialize(godot::ModuleInitializationLevel level) {
-                if (level != godot::MODULE_INITIALIZATION_LEVEL_SCENE) return;
+                if (level == godot::MODULE_INITIALIZATION_LEVEL_SCENE) {
             """);
-        foreach (var type in classes)
+        foreach (var type in classes.Where(type => plan.GetRules(type.Module).Type == ModuleType.Runtime))
         {
-            output.AppendLine($"    az_register_{type.Name}();");
+            output.AppendLine($"        az_register_{type.Name}();");
+        }
+        output.AppendLine("    }");
+        if (editor.Count > 0)
+        {
+            output.AppendLine("    if (level == godot::MODULE_INITIALIZATION_LEVEL_EDITOR && godot::Engine::get_singleton()->is_editor_hint()) {");
+            foreach (var type in editor)
+            {
+                output.AppendLine($"        az_register_{type.Name}();");
+            }
+            foreach (var plugin in plugins)
+            {
+                output.AppendLine($"        az_enable_{plugin.Name}();");
+            }
+            output.AppendLine("    }");
         }
         output.AppendLine($$"""
             }

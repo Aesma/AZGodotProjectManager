@@ -57,6 +57,10 @@ internal static class CMakeProjectGenerator
             var objects = new List<string>();
             foreach (var module in product.Modules)
             {
+                if (!plan.IsActive(module))
+                {
+                    throw new InvalidOperationException($"Inactive module '{module.Name}' in {product.TargetName} ({target.Type}).");
+                }
                 var environment = plan.GetCompileEnvironment(product, module);
                 var sources = new List<string>(module.Sources);
                 if (plan.GetRegistrationSource(module) is string generated)

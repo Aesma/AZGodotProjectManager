@@ -6,6 +6,8 @@ internal sealed class BuildToolOptions(string? command)
     public bool Help { get; private set; }
     public DesktopPlatform? Platform { get; private set; }
     public Architecture? Architecture { get; private set; }
+    public TargetType TargetType { get; private set; } = TargetType.Game;
+    public string? Preset { get; private set; }
     public string Configuration { get; private set; } = BuildTarget.Configurations[0];
     private ToolChainRequest Request { get; set; } = new();
     public List<string> Formats { get; } = [];
@@ -39,6 +41,36 @@ internal sealed class BuildToolOptions(string? command)
             return false;
         }
         Architecture = architecture;
+        return true;
+    }
+
+    [CommandLine("--target")]
+    [CommandLine("-Target=")]
+    private bool SetTarget(string value)
+    {
+        if (value.Equals("game", StringComparison.OrdinalIgnoreCase))
+        {
+            TargetType = TargetType.Game;
+        }
+        else if (value.Equals("editor", StringComparison.OrdinalIgnoreCase))
+        {
+            TargetType = TargetType.Editor;
+        }
+        else
+        {
+            return false;
+        }
+        return true;
+    }
+
+    [CommandLine("--preset")]
+    private bool SetPreset(string value)
+    {
+        if (Command != "export")
+        {
+            return false;
+        }
+        Preset = value;
         return true;
     }
 
@@ -102,10 +134,15 @@ internal sealed class BuildToolOptions(string? command)
 
     public BuildTarget GetTarget()
     {
+        if (Command == "export" && (TargetType != TargetType.Game || Preset == null))
+        {
+            throw new InvalidOperationException("export requires --preset <name> and only supports --target game.");
+        }
         var platform = Platform ?? BuildHostPlatform.Current.Platform;
         var policy = BuildPlatform.Get(platform);
         var target = new BuildTarget(platform, Architecture ?? policy.DefaultArchitecture, Configuration)
         {
+            Type = TargetType,
             Request = Request with { ExplicitArchitecture = Architecture.HasValue }
         };
         policy.ValidateTarget(target);

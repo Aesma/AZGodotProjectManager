@@ -9,7 +9,8 @@ internal sealed class PlatformPath(Func<string, bool> isTargetAbsolute, Func<Bui
         IsForeignAbsolute(path) ? path : Path.GetFullPath(path, baseDirectory);
 
     public string ConfigPath(string parent, BuildTarget target) =>
-        Path.Combine(parent, target.Key, target.Configuration);
+        Path.Combine(parent, target.Key, target.Type.ToString(), target.Configuration);
 
-    public string BinaryFolder(BuildTarget target) => "Binaries/" + (binaryDirectory?.Invoke(target) ?? target.Key);
+    public string BinaryFolder(BuildTarget target) =>
+        $"Binaries/{binaryDirectory?.Invoke(target) ?? target.Key}/{target.Type}/{target.Configuration}";
 }

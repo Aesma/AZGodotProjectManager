@@ -7,7 +7,8 @@ internal sealed record BuildToolCommand(string Executable, IReadOnlyList<string>
     {
         var args = new List<string>(Prefix);
         args.AddRange(command);
-        args.AddRange(["--config", configuration.ToLowerInvariant(), "--platform", Target.PlatformName]);
+        args.AddRange(["--target", Target.Type.ToString().ToLowerInvariant(),
+            "--config", configuration.ToLowerInvariant(), "--platform", Target.PlatformName]);
         var request = Target.Request;
         // Replaying an inferred architecture as an explicit request could change the generator's flags.
         if (request.ExplicitArchitecture)
