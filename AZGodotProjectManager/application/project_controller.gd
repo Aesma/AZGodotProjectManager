@@ -33,6 +33,7 @@ var catalog: ProjectCatalog
 var _queue: BuildQueue
 var _tool: BuildToolClient
 var _scan: Thread
+var _listed_metadata: Array = []
 
 func _init(store: SettingsManager, env: EnvironmentManager, projects: ProjectCatalog, queue: BuildQueue, tool: BuildToolClient) -> void:
 	settings = store
@@ -57,9 +58,25 @@ func change_language(locale: String) -> void:
 	TranslationServer.set_locale(locale)
 	_save()
 
+func _metadata(projects: Array[ProjectInfo]) -> Array:
+	var snapshot := []
+	for info in projects:
+		var icon_time := 0
+		if not info.icon.is_empty() and FileAccess.file_exists(info.icon):
+			icon_time = FileAccess.get_modified_time(info.icon)
+		snapshot.append([info.root, info.name, info.version, info.time, info.icon, icon_time,
+			info.availability, info.native_status])
+	return snapshot
+
+func get_projects() -> Array[ProjectInfo]:
+	var projects := catalog.get_projects()
+	_listed_metadata = _metadata(projects)
+	return projects
+
 func refresh_metadata() -> void:
 	catalog.invalidate()
-	projects_changed.emit("")
+	if _metadata(catalog.get_projects()) != _listed_metadata:
+		projects_changed.emit("")
 
 func open_project(path: String) -> void:
 	if path.is_empty():

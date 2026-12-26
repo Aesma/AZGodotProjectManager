@@ -44,6 +44,19 @@ class FakeRunner extends Runner:
 		output.call(text)
 		return Result.new(code, text)
 
+# Record UI dispatch without opening an editor or changing the fixture projects.
+class FocusController extends Controller:
+	var calls: Array[String] = []
+
+	func open_project(path: String) -> void:
+		calls.append("open " + path.get_file())
+
+	func request_enable(path: String) -> void:
+		calls.append("enable " + path.get_file())
+
+	func retry(path: String) -> void:
+		calls.append("retry " + path.get_file())
+
 var _checks := 0
 var _failed := 0
 var _dir := ""
@@ -81,6 +94,7 @@ func _run() -> void:
 	_test_files()
 	await _test_sdk_install()
 	await _test_processes()
+	await _test_focus_refresh()
 	await _test_application()
 	if _failed == 0:
 		print("PASS manager tests (", _checks, " checks)")
@@ -159,6 +173,113 @@ func _test_processes() -> void:
 	var child := await Runner.new(self).run(OS.get_executable_path(), args, "", Callable(), 8000)
 	_check(child.code == 0 and child.text.count("行") == 18001, "UTF-8 across pipe blocks")
 	_check(child.text.contains("最后一行") and child.text.contains("child stderr"), "EOF and stderr output")
+
+func _settle_layout() -> void:
+	for i in 4:
+		await process_frame
+
+func _hover(surface: SubViewport, point: Vector2) -> void:
+	var motion := InputEventMouseMotion.new()
+	motion.position = point
+	motion.global_position = point
+	surface.push_input(motion, true)
+
+func _mouse_button(surface: SubViewport, point: Vector2, down: bool, double := false) -> void:
+	var event := InputEventMouseButton.new()
+	event.position = point
+	event.global_position = point
+	event.button_index = MOUSE_BUTTON_LEFT
+	event.button_mask = MOUSE_BUTTON_MASK_LEFT if down else 0
+	event.pressed = down
+	event.double_click = double
+	# push_input routes to the test viewport but does not update the Input singleton.
+	Input.parse_input_event(event.duplicate())
+	Input.flush_buffered_events()
+	surface.push_input(event, true)
+
+func _test_focus_refresh() -> void:
+	var surface := SubViewport.new()
+	surface.size = Vector2i(1152, 800)
+	root.add_child(surface)
+	surface.notify_mouse_entered()
+	var settings := Settings.new(_dir.path_join("focus.cfg"))
+	var runner := FakeRunner.new(self)
+	var env := EnvironmentManager.new(settings.read_environment(), runner)
+	var tool := Client.new(runner, _dll)
+	var queue := Queue.new(env.settings, tool)
+	var catalog := Catalog.new(settings.read_projects())
+	var controller := FocusController.new(settings, env, catalog, queue, tool)
+	for service in [env, queue, controller]:
+		surface.add_child(service)
+	var a := Creator.create(_dir, "Alpha", false, "4.7").root
+	var b := Creator.create(_dir, "Bravo", false, "4.7").root
+	catalog.register_project(a)
+	catalog.register_project(b)
+	var window := MainWindow.new(controller)
+	surface.add_child(window)
+	var list := window.projects
+	list.order.select(1)
+	list.refresh(a)
+	await _settle_layout()
+
+	var row: ProjectRow = list.rows.get_child(1)
+	var point := row.get_global_rect().get_center()
+	_hover(surface, point)
+	root.focus_entered.emit()
+	_mouse_button(surface, point, true)
+	_mouse_button(surface, point, false)
+	await _settle_layout()
+	_check(list.selected == b, "activation click selects the hovered project")
+	_check(list.rows.get_child(1) == row and row.has_focus(), "unchanged project keeps its row and keyboard focus")
+	_mouse_button(surface, point, true, true)
+	_mouse_button(surface, point, false)
+	_check(controller.calls == ["open Bravo"], "double click opens the selected project exactly once")
+
+	point = list.open_button.get_global_rect().get_center()
+	_hover(surface, point)
+	root.focus_entered.emit()
+	_mouse_button(surface, point, true)
+	_mouse_button(surface, point, false)
+	await _settle_layout()
+	_check(controller.calls == ["open Bravo", "open Bravo"], "sidebar activation click runs once")
+
+	# A change on disk must not move the button under a held mouse press.
+	controller.calls.clear()
+	row = list.rows.get_child(1)
+	point = row.toggle.get_global_rect().get_center()
+	_hover(surface, point)
+	var file := Reader.settings(b)
+	var original := FileAccess.get_file_as_string(file)
+	_file(file, original.replace("Bravo", "Aardvark"))
+	root.focus_entered.emit()
+	_mouse_button(surface, point, true)
+	await _settle_layout()
+	_check(list.rows.get_child(1) == row, "no reorder while the activation click is held")
+	_mouse_button(surface, point, false)
+	await _settle_layout()
+	_check(controller.calls == ["enable Bravo"], "activation click enables only the hovered project")
+	_check(list.rows.get_child(0).root == b and list.selected == b, "refresh after release keeps the selected path")
+
+	controller.calls.clear()
+	catalog.records[b].status = Record.BuildStatus.FAILED
+	list.refresh(b)
+	await _settle_layout()
+	var retry: Button = list.rows.get_child(0).find_children("*", "Button", true, false)[0]
+	point = retry.get_global_rect().get_center()
+	_hover(surface, point)
+	_mouse_button(surface, point, true)
+	root.focus_entered.emit()
+	_mouse_button(surface, point, false)
+	await _settle_layout()
+	_check(controller.calls == ["retry Bravo"], "activation during button press keeps retry working")
+
+	_file(file, original)
+	root.focus_entered.emit()
+	await _settle_layout()
+	_check(list.rows.get_child(1).root == b and catalog.get_project(b).name == "Bravo", "keyboard focus return refreshes metadata")
+	_check(controller.calls == ["retry Bravo"], "focus alone never replays an action")
+	surface.queue_free()
+	await process_frame
 
 func _test_application() -> void:
 	var a := Creator.create(_dir, "First", false, "4.7").root

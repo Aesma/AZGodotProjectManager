@@ -20,6 +20,7 @@ var language_menu: MenuButton
 var summary: Label
 var env_status: Label
 var _scanning := false
+var _focus_refresh_pending := false
 
 func _init(controller: ProjectController) -> void:
 	_controller = controller
@@ -58,7 +59,20 @@ func _ready() -> void:
 		# Windows restores the original bounds. Reapply the size using the actual frame margins.
 		_size_window(true)
 		RenderingServer.force_draw()
-	window.focus_entered.connect(_controller.refresh_metadata)
+	window.focus_entered.connect(_refresh_after_activation)
+
+func _refresh_after_activation() -> void:
+	if _focus_refresh_pending:
+		return
+	_focus_refresh_pending = true
+	# Windows can activate the window before delivering the mouse press.
+	# Keep the original control alive through release, even for a long click.
+	await get_tree().process_frame
+	while is_inside_tree() and Input.is_mouse_button_pressed(MOUSE_BUTTON_LEFT):
+		await get_tree().process_frame
+	_focus_refresh_pending = false
+	if is_inside_tree():
+		_controller.refresh_metadata()
 
 func _notification(what: int) -> void:
 	if what in [NOTIFICATION_WM_DPI_CHANGE, NOTIFICATION_WM_POSITION_CHANGED] and is_node_ready() and is_inside_tree():

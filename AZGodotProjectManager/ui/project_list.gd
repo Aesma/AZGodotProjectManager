@@ -118,7 +118,7 @@ func refresh(preferred_path := "") -> void:
 		child.queue_free()
 	var listed: Array[ProjectInfo] = []
 	var query := filter.text.strip_edges().to_lower()
-	var projects := _controller.catalog.get_projects()
+	var projects := _controller.get_projects()
 	for info in projects:
 		if query.is_empty() or (info.name + " " + info.root).to_lower().contains(query):
 			listed.append(info)
