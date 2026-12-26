@@ -1,17 +1,33 @@
+; Engine configuration file.
+; It's best edited using the editor UI and not directly,
+; since the parameters that go here are not all obvious.
+;
+; Format:
+;   [section] ; section goes between []
+;   param=value ; assign values to parameters
+
 config_version=5
 
+[AZGodotBuildTool]
+
+tool_path="../../AZGodotBuildTool/bin/Debug/net10.0/AZGodotBuildTool.dll"
+godot_cpp_path=".build/godot-cpp"
+
 [application]
+
 config/name="NativeDemo"
 run/main_scene="res://Main.tscn"
 config/features=PackedStringArray("4.7", "GL Compatibility")
 
-[AZGodotBuildTool]
-tool_path="../../AZGodotBuildTool/bin/Debug/net10.0/AZGodotBuildTool.dll"
-godot_cpp_path=".build/godot-cpp"
-
 [display]
+
 window/size/viewport_width=720
 window/size/viewport_height=360
 
+[dotnet]
+
+project/assembly_name="NativeDemo"
+
 [rendering]
+
 renderer/rendering_method="gl_compatibility"
