@@ -87,6 +87,12 @@ func _run() -> void:
 	_dir = ProjectSettings.globalize_path("res://.build/项目 Test's Folder")
 	_sdk = _dir.path_join("sdk")
 	_dll = _dir.path_join("tools/Build Tool.dll")
+	if "--build-targets-only" in OS.get_cmdline_user_args():
+		await _test_processes(true)
+		if _failed == 0:
+			print("PASS manager build targets (", _checks, " checks)")
+		quit(0 if _failed == 0 else 1)
+		return
 	_file(_dll)
 	_file(_sdk.path_join("CMakeLists.txt"))
 	_file(_sdk.path_join("gdextension/extension_api-4-7.json"), "{}")
@@ -151,15 +157,43 @@ func _test_sdk_install() -> void:
 	var error := await Installer.extract(self, archive, _dir.path_join("stage"), dest)
 	_check(error.is_empty() and SDK.valid(dest, "4.7"), "offline SDK extraction")
 
-func _test_processes() -> void:
+func _editor_command(command: String, config := "debug") -> PackedStringArray:
+	return PackedStringArray(["dotnet", _dll, command, "--target", "editor", "--config", config])
+
+func _test_processes(build_targets_only := false) -> void:
 	var runner := FakeRunner.new(self)
 	var client := Client.new(runner, _dll)
 	var request := Request.new(_dir, Action.GENERATE, ["vs", "vscode"])
 	var ignore := func(_text): pass
 	await client.generate(request, ignore)
 	await client.build(request, ignore)
-	_check(runner.calls[0] == PackedStringArray(["dotnet", _dll, "generate", "--ide", "vs", "--ide", "vscode"]), "multiple explicit formats")
-	_check(runner.calls[1] == PackedStringArray(["dotnet", _dll, "build"]), "formats only affect generate")
+	_check(runner.calls[0] == PackedStringArray([
+		"dotnet", _dll, "generate", "--ide", "vs", "--ide", "vscode", "--target", "editor", "--config", "debug"
+	]), "multiple explicit formats with Editor Debug")
+	_check(runner.calls[1] == _editor_command("build"), "formats only affect generate")
+
+	var enable := Request.new(_dir, Action.ENABLE_CPP)
+	await client.generate(enable, ignore)
+	await client.build(enable, ignore)
+	await client.rebuild(Request.new(_dir, Action.REBUILD), ignore)
+	await client.clean(Request.new(_dir, Action.CLEAN), ignore)
+	_check(runner.calls[2] == _editor_command("generate"), "enable generates for Editor Debug")
+	_check(runner.calls[3] == _editor_command("build"), "enable builds for Editor Debug")
+	_check(runner.calls[4] == _editor_command("rebuild"), "rebuild targets Editor Debug")
+	_check(runner.calls[5] == _editor_command("clean"), "clean targets Editor Debug")
+	_check(enable.configuration.is_empty(), "default leaves the request unchanged")
+
+	var settings := Settings.new(_dir.path_join("manager.cfg"))
+	var restored := Record.new(_dir)
+	settings._restore_request(restored, {"action": "BUILD"})
+	await client.build(restored.request, ignore)
+	_check(runner.calls[-1] == _editor_command("build"), "old requests default to Editor Debug")
+	settings._restore_request(restored, {"action": "BUILD", "configuration": "release"})
+	await client.build(restored.request, ignore)
+	_check(runner.calls[-1] == _editor_command("build", "release"), "explicit Release still targets Editor")
+	if build_targets_only:
+		return
+
 	runner.codes = [-1]
 	var missing := await client.generate(request, ignore)
 	_check(not missing.success and missing.stage == BuildResult.Stage.GENERATE and missing.args == ["dotnet"], "launch error")
@@ -334,8 +368,8 @@ func _test_application() -> void:
 	_check(catalog.get_project(a).native_status == ProjectInfo.NativeStatus.MANAGED, "managed despite failure")
 	await queue.task_finished
 	_check(runner.directories == PackedStringArray([a, b, b]), "serialized A A B and stop after generation failure")
-	_check(runner.calls[0] == PackedStringArray(["dotnet", _dll, "generate"]), "default generate omits IDE")
-	_check(runner.calls[2] == PackedStringArray(["dotnet", _dll, "build"]), "default build")
+	_check(runner.calls[0] == _editor_command("generate"), "default generate omits IDE")
+	_check(runner.calls[2] == _editor_command("build"), "default build")
 	_check(controller.build_status(b) == Record.BuildStatus.SUCCEEDED, "next task succeeds")
 	_check(controller.build_log(a).contains("First generate") and not controller.build_log(a).contains("Second"), "per-project log")
 	var restored := Settings.new(cfg).read_projects()
@@ -348,17 +382,18 @@ func _test_application() -> void:
 	var failed: Array = await queue.task_finished
 	var result: BuildResult = failed[1]
 	_check(result.stage == BuildResult.Stage.BUILD and result.exit_code == 12, "compile failure")
-	_check(runner.calls.size() == 5 and runner.calls[3][2] == "generate" and runner.calls[4][2] == "build", "retry generation resumes first build without setup")
+	_check(runner.calls.size() == 5 and runner.calls[3] == _editor_command("generate") and runner.calls[4] == _editor_command("build"), "retry generation resumes first build without setup")
 	catalog.records[a] = Settings.new(cfg).read_projects()[a]
 	controller.retry(a)
 	await queue.task_finished
 	_check(controller.build_status(a) == Record.BuildStatus.SUCCEEDED, "retry succeeds")
-	_check(runner.calls.size() == 6 and runner.calls[-1][2] == "build", "retry initial compilation only")
+	_check(runner.calls.size() == 6 and runner.calls[-1] == _editor_command("build"), "retry initial compilation only")
 	controller.request_enable(a)
 	_check(queue.request_for(a) == null, "managed projects cannot be initialized again")
 	env.settings.sdk_path = _sdk
 	_check(controller.create_project(_dir, "Third", true), "create C++ project")
 	await queue.task_finished
+	_check(runner.calls[-2] == _editor_command("generate") and runner.calls[-1] == _editor_command("build"), "new C++ project targets Editor Debug")
 	_check(FileAccess.get_file_as_string(_dir.path_join("Third/Main.tscn")).contains("ProjectNode"), "C++ scene")
 	window.projects.filter.text = "First"
 	window.projects.refresh()
@@ -450,9 +485,9 @@ func _test_actions(window: MainWindow, controller: Controller, queue: Queue, run
 		_check(interrupted.status == Record.BuildStatus.FAILED and interrupted.request.action == action, "interrupted " + command)
 		var completed: Array = await queue.task_finished
 		_check(completed[1].success and completed[1].stage == BuildResult.Stage[command.to_upper()], "finished " + command)
-		_check(runner.calls.size() == start + 1 and runner.calls[-1] == PackedStringArray(["dotnet", _dll, command]), "one command only for " + command)
+		_check(runner.calls.size() == start + 1 and runner.calls[-1] == _editor_command(command), "one command only for " + command)
 		_check(not button.disabled and runner.directories[-1] == a, "correct project for " + command)
-		_check(window.output.log_text.text.contains("> AZGodotBuildTool " + command), "output for " + command)
+		_check(window.output.log_text.text.contains("> AZGodotBuildTool " + command + " --target editor --config debug"), "output for " + command)
 		_check(FileAccess.get_file_as_bytes(config_path) == config_bytes and FileAccess.get_file_as_string(source) == "// existing code\r\n", "preserve config and template on " + command)
 
 		runner.codes = [13]
@@ -466,7 +501,7 @@ func _test_actions(window: MainWindow, controller: Controller, queue: Queue, run
 		_check(retry.text == ProjectRow.FAILED[action], "retry caption identifies " + command)
 		retry.pressed.emit()
 		await queue.task_finished
-		_check(runner.calls.size() == start + 3 and runner.calls[-1][2] == command, "retry only " + command)
+		_check(runner.calls.size() == start + 3 and runner.calls[-1] == _editor_command(command), "retry only " + command)
 
 	var prior := runner.calls.size()
 	list.action_buttons[Action.BUILD].pressed.emit()

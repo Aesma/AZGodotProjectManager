@@ -38,8 +38,10 @@ func clean(request: BuildRequest, output := Callable()) -> BuildResult:
 	return await _execute(request, BuildResult.Stage.CLEAN, ["clean"], output)
 
 func _execute(request: BuildRequest, stage: BuildResult.Stage, command: PackedStringArray, output: Callable) -> BuildResult:
-	if not request.configuration.is_empty():
-		command.append_array(["--config", request.configuration])
+	var configuration := request.configuration
+	if configuration.is_empty():
+		configuration = "debug"
+	command.append_array(["--target", "editor", "--config", configuration])
 	if output.is_valid():
 		output.call("> AZGodotBuildTool " + " ".join(command) + "\n")
 	var args := PackedStringArray([path]) + command
